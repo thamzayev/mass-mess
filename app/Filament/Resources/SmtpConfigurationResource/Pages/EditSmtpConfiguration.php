@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\SmtpConfigurationResource\Pages;
 
+use Filament\Actions\DeleteAction;
 use App\Filament\Resources\SmtpConfigurationResource;
 use Filament\Actions;
 use Filament\Resources\Pages\EditRecord;
@@ -13,7 +14,7 @@ class EditSmtpConfiguration extends EditRecord
     protected function getHeaderActions(): array
     {
         return [
-            Actions\DeleteAction::make(),
+            DeleteAction::make(),
         ];
     }
 }

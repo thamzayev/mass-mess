@@ -2,11 +2,25 @@
 
 namespace App\Filament\Resources;
 
+use Filament\Schemas\Schema;
+use Filament\Forms\Components\TextInput;
+use Filament\Schemas\Components\Grid;
+use Filament\Forms\Components\Select;
+use Filament\Schemas\Components\Utilities\Set;
+use Filament\Forms\Components\Placeholder;
+use Filament\Schemas\Components\Utilities\Get;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Actions\EditAction;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\BulkActionGroup;
+use Filament\Actions\DeleteBulkAction;
+use App\Filament\Resources\SmtpConfigurationResource\Pages\ListSmtpConfigurations;
+use App\Filament\Resources\SmtpConfigurationResource\Pages\CreateSmtpConfiguration;
+use App\Filament\Resources\SmtpConfigurationResource\Pages\EditSmtpConfiguration;
 use App\Filament\Resources\SmtpConfigurationResource\Pages;
 use App\Models\SmtpConfiguration;
 use App\Services\RateLimitService;
 use Filament\Forms;
-use Filament\Forms\Form;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -17,9 +31,9 @@ class SmtpConfigurationResource extends Resource
 {
     protected static ?string $model = SmtpConfiguration::class;
 
-    protected static ?string $navigationIcon = 'heroicon-o-server-stack'; // Choose an icon
+    protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-server-stack'; // Choose an icon
 
-    protected static ?string $navigationGroup = 'Settings'; // Group in sidebar
+    protected static string | \UnitEnum | null $navigationGroup = 'Settings'; // Group in sidebar
 
     // Scope queries to the logged-in user
     public static function getEloquentQuery(): Builder
@@ -27,76 +41,82 @@ class SmtpConfigurationResource extends Resource
         return parent::getEloquentQuery()->where('user_id', Auth::id());
     }
 
-    public static function form(Form $form): Form
+    public static function form(Schema $schema): Schema
     {
         // Inject RateLimitService to get provider suggestions
         $rateLimitService = app(RateLimitService::class);
         $providerLimits = $rateLimitService->getSuggestedRateLimits();
         $providerOptions = array_keys($providerLimits); // Get just the names for select options
 
-        return $form
-            ->schema([
-                Forms\Components\TextInput::make('name')
+        return $schema
+            ->components([
+                TextInput::make('name')
                     ->required()
                     ->maxLength(255)
                     ->columnSpanFull(),
-                Forms\Components\Grid::make(2) // Grid for better layout
+                Grid::make(2) // Grid for better layout
                     ->schema([
-                        Forms\Components\TextInput::make('host')
+                        TextInput::make('host')
                             ->required()
-                            ->maxLength(255),
-                        Forms\Components\TextInput::make('port')
+                            ->maxLength(255)
+                            // Hostname or IP only: no scheme, path, spaces or port.
+                            ->regex('/^[A-Za-z0-9.\-]+$/'),
+                        TextInput::make('port')
                             ->required()
-                            ->numeric(),
+                            ->integer()
+                            ->minValue(1)
+                            ->maxValue(65535),
                     ]),
-                 Forms\Components\Grid::make(2)
+                 Grid::make(2)
                     ->schema([
-                        Forms\Components\TextInput::make('username')
+                        TextInput::make('username')
                             ->maxLength(255),
-                        Forms\Components\TextInput::make('password')
+                        // The stored password is never sent to the browser. Leave it
+                        // empty when editing to keep the current one.
+                        TextInput::make('password')
                             ->password()
-                            // ->revealable() // Consider adding revealable option
-                            ->maxLength(255),
-                            // ->dehydrated(fn ($state) => filled($state)) // Only save if filled
-                            // ->required(fn (string $context): bool => $context === 'create'), // Require on create?
+                            ->maxLength(255)
+                            ->formatStateUsing(fn (): ?string => null)
+                            ->dehydrated(fn (?string $state): bool => filled($state))
+                            ->placeholder(fn (string $operation): ?string => $operation === 'edit' ? 'Unchanged' : null),
                     ]),
-                 Forms\Components\Grid::make(2)
+                 Grid::make(2)
                     ->schema([
-                        Forms\Components\Select::make('encryption')
+                        Select::make('encryption')
                             ->options([
                                 'tls' => 'TLS',
                                 'ssl' => 'SSL',
                             ])
                             ->placeholder('None'), // Allow null
-                         Forms\Components\Select::make('provider_suggestion') // Helper field
+                         Select::make('provider_suggestion') // Helper field
                             ->label('Common Provider')
                             ->options(array_combine($providerOptions, $providerOptions)) // Use provider names for options
                             ->placeholder('Select a provider for rate limit info')
                             ->live() // Update the form when changed
-                            ->afterStateUpdated(function (Forms\Set $set, ?string $state) use ($providerLimits) {
+                            ->afterStateUpdated(function (Set $set, ?string $state) use ($providerLimits) {
                                 // You might pre-fill common settings here if needed
                                 // e.g., if ($state === 'Gmail') { $set('host', 'smtp.gmail.com'); ... }
                             })
                             ->dehydrated(false), // Don't save this field
                     ]),
                  // Display rate limit info based on provider selection
-                 Forms\Components\Placeholder::make('rate_limit_info')
+                 Placeholder::make('rate_limit_info')
                      ->label('Suggested Rate Limit')
-                     ->content(function (Forms\Get $get) use ($providerLimits): string {
+                     ->content(function (Get $get) use ($providerLimits): string {
                         $provider = $get('provider_suggestion');
                         return $provider && isset($providerLimits[$provider])
                             ? $providerLimits[$provider]
                             : 'Select a common provider above to see suggested limits.';
                      })
-                     ->visible(fn (Forms\Get $get): bool => (bool)$get('provider_suggestion')), // Only show if provider is selected
-                  Forms\Components\Grid::make(2)
+                     ->visible(fn (Get $get): bool => (bool)$get('provider_suggestion')), // Only show if provider is selected
+                  Grid::make(2)
                     ->schema([
-                        Forms\Components\TextInput::make('from_address')
+                        TextInput::make('from_address')
                             ->label('Default From Email Address')
                             ->email()
                             ->required()
                             ->maxLength(255),
-                        Forms\Components\TextInput::make('from_name')
+                        TextInput::make('from_name')
                             ->label('Default From Name')
                             ->maxLength(255),
                     ]),
@@ -108,20 +128,20 @@ class SmtpConfigurationResource extends Resource
     {
         return $table
             ->columns([
-                Tables\Columns\TextColumn::make('name')
+                TextColumn::make('name')
                     ->searchable()
                     ->sortable(),
-                Tables\Columns\TextColumn::make('host')
+                TextColumn::make('host')
                     ->searchable(),
-                Tables\Columns\TextColumn::make('port'),
-                Tables\Columns\TextColumn::make('from_address')
+                TextColumn::make('port'),
+                TextColumn::make('from_address')
                      ->label('From Address')
                      ->searchable(),
-                Tables\Columns\TextColumn::make('created_at')
+                TextColumn::make('created_at')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
-                Tables\Columns\TextColumn::make('updated_at')
+                TextColumn::make('updated_at')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
@@ -129,13 +149,13 @@ class SmtpConfigurationResource extends Resource
             ->filters([
                 // Add filters if needed
             ])
-            ->actions([
-                Tables\Actions\EditAction::make(),
-                Tables\Actions\DeleteAction::make(),
+            ->recordActions([
+                EditAction::make(),
+                DeleteAction::make(),
             ])
-            ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make(),
+            ->toolbarActions([
+                BulkActionGroup::make([
+                    DeleteBulkAction::make(),
                 ]),
             ]);
     }
@@ -150,9 +170,9 @@ class SmtpConfigurationResource extends Resource
     public static function getPages(): array
     {
         return [
-            'index' => Pages\ListSmtpConfigurations::route('/'),
-            'create' => Pages\CreateSmtpConfiguration::route('/create'),
-            'edit' => Pages\EditSmtpConfiguration::route('/{record}/edit'),
+            'index' => ListSmtpConfigurations::route('/'),
+            'create' => CreateSmtpConfiguration::route('/create'),
+            'edit' => EditSmtpConfiguration::route('/{record}/edit'),
         ];
     }
 }

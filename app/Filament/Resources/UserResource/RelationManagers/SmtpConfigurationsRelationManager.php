@@ -2,7 +2,11 @@
 
 namespace App\Filament\Resources\UserResource\RelationManagers;
 
-use Filament\Forms\Form;
+use Filament\Schemas\Schema;
+use App\Filament\Resources\SmtpConfigurationResource;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Actions\ViewAction;
+use Filament\Actions\Action;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -13,10 +17,10 @@ class SmtpConfigurationsRelationManager extends RelationManager
 
     protected static ?string $navigationTitle = 'SMTP Configurations';
 
-    public function form(Form $form): Form
+    public function form(Schema $schema): Schema
     {
         // Use form from SmtpConfigurationResource for consistency (read-only view)
-        return \App\Filament\Resources\SmtpConfigurationResource::form($form)
+        return SmtpConfigurationResource::form($schema)
             ->disabled(); // Make fields read-only
     }
 
@@ -26,13 +30,13 @@ class SmtpConfigurationsRelationManager extends RelationManager
         return $table
             ->recordTitleAttribute('name')
             ->columns([
-                Tables\Columns\TextColumn::make('name')
+                TextColumn::make('name')
                     ->searchable()
                     ->sortable(),
-                Tables\Columns\TextColumn::make('host'),
-                Tables\Columns\TextColumn::make('from_address')
+                TextColumn::make('host'),
+                TextColumn::make('from_address')
                      ->label('From Address'),
-                Tables\Columns\TextColumn::make('created_at')
+                TextColumn::make('created_at')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
@@ -43,16 +47,16 @@ class SmtpConfigurationsRelationManager extends RelationManager
             ->headerActions([
                 // Tables\Actions\CreateAction::make(), // Don't create from here
             ])
-            ->actions([
-                Tables\Actions\ViewAction::make(),
-                Tables\Actions\Action::make('edit_config')
+            ->recordActions([
+                ViewAction::make(),
+                Action::make('edit_config')
                     ->label('Edit')
                     ->icon('heroicon-o-pencil')
-                    ->url(fn ($record) => \App\Filament\Resources\SmtpConfigurationResource::getUrl('edit', ['record' => $record])),
+                    ->url(fn ($record) => SmtpConfigurationResource::getUrl('edit', ['record' => $record])),
                 // Tables\Actions\DetachAction::make(), // Use detach if you only want to unlink
                 // Tables\Actions\DeleteAction::make(), // Use delete if you want to delete the config itself
             ])
-            ->bulkActions([
+            ->toolbarActions([
                 // Tables\Actions\BulkActionGroup::make([
                 //     Tables\Actions\DeleteBulkAction::make(),
                 // ]),

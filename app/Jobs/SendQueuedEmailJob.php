@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use Exception;
 use App\Models\Email;
 use App\Models\SmtpConfiguration;
 use Illuminate\Bus\Batchable;
@@ -52,7 +53,7 @@ class SendQueuedEmailJob implements ShouldQueue
 
         if (!$email) {
             Log::error("SendQueuedEmailJob: Email record not found.", ['email_id' => $this->emailId]);
-            $this->fail(new \Exception("Email record not found for ID: {$this->emailId}."));
+            $this->fail(new Exception("Email record not found for ID: {$this->emailId}."));
             return;
         }
 
@@ -65,37 +66,41 @@ class SendQueuedEmailJob implements ShouldQueue
        if (!$email->email_batch || !$email->email_batch->smtpConfiguration) {
             Log::error("SendQueuedEmailJob: EmailBatch or SmtpConfiguration missing for Email ID: {$this->emailId}.", ['email_id' => $this->emailId]);
             $email->update(['status' => 'failed', 'error_message' => 'Batch or SMTP configuration missing.']);
-            $this->fail(new \Exception("EmailBatch or SmtpConfiguration missing for Email ID: {$this->emailId}."));
+            $this->fail(new Exception("EmailBatch or SmtpConfiguration missing for Email ID: {$this->emailId}."));
             return;
         }
 
 
         $smtpConfig = $email->email_batch->smtpConfiguration;
 
-        // --- Configure Dynamic Mailer ---
-        $mailerName = 'dynamic_smtp_' . $this->job->getJobId();
-        $mailConfig = [
+        // --- Configure a mailer for this SMTP configuration ---
+        // Laravel picks the scheme from it: "smtps" is implicit TLS ("SSL"); with
+        // "smtp", STARTTLS is used when offered, and required when TLS is chosen.
+        $mailerName = 'dynamic_smtp_' . $smtpConfig->id;
+        $scheme = ($smtpConfig->encryption === 'ssl' || (int) $smtpConfig->port === 465) ? 'smtps' : 'smtp';
+        Config::set("mail.mailers.{$mailerName}", [
             'transport' => 'smtp',
+            'scheme' => $scheme,
             'host' => $smtpConfig->host,
-            'port' => $smtpConfig->port,
-            'encryption' => $smtpConfig->encryption,
+            'port' => (int) $smtpConfig->port,
             'username' => $smtpConfig->username,
             'password' => $smtpConfig->password,
+            'require_tls' => $smtpConfig->encryption === 'tls',
             'timeout' => 60, // Mailer timeout
             'local_domain' => config('mail.mailers.smtp.local_domain'),
-        ];
-        Config::set("mail.mailers.{$mailerName}", $mailConfig);
-        Config::set("mail.from.address", $smtpConfig->from_address);
-        Config::set("mail.from.name", $smtpConfig->from_name ?? config('app.name'));
+        ]);
 
         try {
             Mail::mailer($mailerName)->send([], [], function (Message $message) use ($email, $smtpConfig) {
+                // Set the sender on the message itself instead of changing the global
+                // mail.from config, which would leak into other jobs in the same worker.
+                $message->from($smtpConfig->from_address, $smtpConfig->from_name ?: config('app.name'));
                 $message->to($email->to_address);
                 if ($email->cc_address) {
-                    $message->cc(explode(',', $email->cc_address)); // Assuming comma-separated
+                    $message->cc(self::splitAddresses($email->cc_address));
                 }
                 if ($email->bcc_address) {
-                    $message->bcc(explode(',', $email->bcc_address)); // Assuming comma-separated
+                    $message->bcc(self::splitAddresses($email->bcc_address));
                 }
                 $message->subject($email->subject);
                 $message->html($email->body); // Use html() for HTML content
@@ -107,7 +112,6 @@ class SendQueuedEmailJob implements ShouldQueue
                             $message->attachData(
                                 Storage::disk('private')->get($attachmentPath),
                                 basename($attachmentPath)
-                                // Consider storing/detecting mime type if needed
                             );
                         } else {
                             Log::warning("SendQueuedEmailJob: Attachment not found.", ['email_id' => $this->emailId, 'path' => $attachmentPath]);
@@ -118,20 +122,30 @@ class SendQueuedEmailJob implements ShouldQueue
 
             // Update email status on success
             $email->update(['status' => 'sent', 'sent_at' => now(), 'error_message' => null]);
-            Log::info("SendQueuedEmailJob: Email sent successfully.", ['email_id' => $this->emailId, 'to' => $email->to_address]);
+            Log::info("SendQueuedEmailJob: Email sent successfully.", ['email_id' => $this->emailId]);
 
         } catch (Throwable $e) {
-            Log::error("SendQueuedEmailJob: Failed to send email.", ['email_id' => $this->emailId, 'to' => $email->to_address, 'error' => $e->getMessage()]);
+            Log::error("SendQueuedEmailJob: Failed to send email.", ['email_id' => $this->emailId, 'error' => $e->getMessage()]);
             // Update status and error message
             $email->update(['status' => 'failed', 'error_message' => $e->getMessage()]);
             // Re-throw the exception to mark the job as failed within the batch
             throw $e;
         } finally {
-            // Clean up dynamic mailer config
-            Config::set("mail.mailers.{$mailerName}", $mailConfig);
-            Config::set("mail.from.address", $smtpConfig->from_address);
-            Config::set("mail.from.name", $smtpConfig->from_name ?? config('app.name'));
+            // Drop the cached mailer so changed SMTP settings are picked up next time
+            // and long-running workers do not keep credentials in memory.
+            Mail::purge($mailerName);
+            Config::set("mail.mailers.{$mailerName}", null);
         }
+    }
+
+    /**
+     * Splits a comma/semicolon-separated address list, dropping empty entries.
+     *
+     * @return list<string>
+     */
+    private static function splitAddresses(string $addresses): array
+    {
+        return array_values(array_filter(array_map('trim', preg_split('/[,;]/', $addresses) ?: [])));
     }
 
     /**

@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\EmailBatchResource\Pages;
 
+use Filament\Actions\EditAction;
 use App\Filament\Resources\EmailBatchResource;
 use App\Models\EmailBatch;
 use Filament\Actions;
@@ -14,7 +15,7 @@ class ViewEmailBatch extends ViewRecord
     protected function getHeaderActions(): array
     {
         return [
-            Actions\EditAction::make()
+            EditAction::make()
                 ->disabled(function (EmailBatch $record): bool {
                     return $record->status === 'sent';
                 })

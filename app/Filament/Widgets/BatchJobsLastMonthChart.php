@@ -10,8 +10,8 @@ use Carbon\Carbon;
 
 class BatchJobsLastMonthChart extends ChartWidget
 {
-    protected static ?string $heading = 'Batch Jobs Created (Last 30 Days)';
-    protected static ?string $pollingInterval = '30s'; // Optional: auto-refresh
+    protected ?string $heading = 'Batch Jobs Created (Last 30 Days)';
+    protected ?string $pollingInterval = '30s'; // Optional: auto-refresh
     protected static ?int $sort = 2; // Controls the order of widgets on the dashboard
 
     protected function getData(): array

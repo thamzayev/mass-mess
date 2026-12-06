@@ -3,7 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
-
+use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -13,7 +13,7 @@ use Illuminate\Notifications\Notifiable;
 
 class User extends Authenticatable implements FilamentUser
 {
-    /** @use HasFactory<\Database\Factories\UserFactory> */
+    /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
 
     /**
@@ -47,6 +47,7 @@ class User extends Authenticatable implements FilamentUser
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_admin' => 'boolean',
         ];
     }
 
@@ -66,8 +67,25 @@ class User extends Authenticatable implements FilamentUser
         return $this->hasMany(EmailBatch::class);
     }
 
+    public function isAdmin(): bool
+    {
+        return (bool) $this->is_admin;
+    }
+
     public function canAccessPanel(Panel $panel): bool
     {
-        return str_ends_with($this->email, '@ada.edu.az');
+        if ($this->isAdmin()) {
+            return true;
+        }
+
+        $allowedDomains = config('massmess.panel_allowed_email_domains', []);
+
+        if ($allowedDomains === []) {
+            return true;
+        }
+
+        $domain = strtolower((string) substr(strrchr((string) $this->email, '@') ?: '', 1));
+
+        return in_array($domain, array_map('strtolower', $allowedDomains), true);
     }
 }

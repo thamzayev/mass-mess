@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\EmailBatchResource\Pages;
 
+use Filament\Actions\Action;
 use App\Filament\Resources\EmailBatchResource;
 use App\Jobs\GenerateBatchEmailsJob;
 use App\Models\EmailBatch;
@@ -12,7 +13,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Filament\Notifications\Actions\Action as NotificationAction;
 use Exception;
 
 class CreateEmailBatch extends CreateRecord
@@ -91,7 +91,7 @@ class CreateEmailBatch extends CreateRecord
                 ->body("Email Batch ID {$sourceBatch->id} has been cloned as new draft (ID {$newBatch->id}).")
                 ->success()
                 ->actions([
-                    NotificationAction::make('edit_cloned')
+                    Action::make('edit_cloned')
                         ->label('Edit Cloned Batch (ID ' . $newBatch->id . ')')
                         ->url($this->getResource()::getUrl('edit', ['record' => $newBatch]))
                         ->button()
@@ -112,6 +112,11 @@ class CreateEmailBatch extends CreateRecord
         }
     }
 
+    protected function mutateFormDataBeforeCreate(array $data): array
+    {
+        return EmailBatchResource::withCsvData($data);
+    }
+
     protected function handleRecordCreation(array $data): Model
     {
         $data['user_id'] = Auth::id();
@@ -125,21 +130,21 @@ class CreateEmailBatch extends CreateRecord
     protected function getFormActions(): array
     {
         return [
-            Actions\Action::make('saveDraft')
+            Action::make('saveDraft')
                 ->label('Save Draft')
                 ->action(function () {
                     $this->creationType = 'draft';
                     $this->create();
                 }),
 
-            Actions\Action::make('saveAndGenerate')
+            Action::make('saveAndGenerate')
                 ->label('Save and Generate Emails')
                 ->action(function () {
                     $this->creationType = 'generate';
                     $this->create();
                 }),
 
-            Actions\Action::make('cancel')
+            Action::make('cancel')
                 ->label('Cancel')
                 ->url($this->getResource()::getUrl('index'))
                 ->color('gray'),

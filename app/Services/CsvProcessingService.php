@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Throwable;
 use Illuminate\Support\Facades\Storage;
 use League\Csv\Reader;
 use League\Csv\Statement;
@@ -10,6 +11,43 @@ use League\Csv\Exception as CsvException;
 
 class CsvProcessingService
 {
+    /**
+     * Reads a whole CSV file in one pass.
+     *
+     * Pass either a path on a storage disk, or an absolute local path with
+     * $disk = null (for example a Livewire temporary upload).
+     *
+     * @return array{headers: list<string>, rows: array<int, array<string, string|null>>, total: int}
+     * @throws \Exception If the file cannot be read or is not a valid CSV.
+     */
+    public function parse(string $path, ?string $disk = 'private'): array
+    {
+        try {
+            if ($disk === null) {
+                $csv = Reader::createFromPath($path, 'r');
+            } else {
+                $stream = Storage::disk($disk)->readStream($path);
+                if ($stream === null) {
+                    throw new \Exception('Unable to read the CSV file.');
+                }
+                $csv = Reader::createFromStream($stream);
+            }
+
+            $csv->setHeaderOffset(0);
+            $headers = $csv->getHeader();
+            $rows = iterator_to_array((new Statement())->process($csv), true);
+
+            return ['headers' => $headers, 'rows' => $rows, 'total' => count($rows)];
+        } catch (UnavailableStream | CsvException $e) {
+            logger()->error('CSV parsing error: '.$e->getMessage());
+            throw new \Exception('Error reading CSV file: '.$e->getMessage(), 0, $e);
+        } finally {
+            if (isset($stream) && is_resource($stream)) {
+                fclose($stream);
+            }
+        }
+    }
+
     /**
      * Reads the header row from a CSV file stored in Laravel Storage.
      *
@@ -38,7 +76,7 @@ class CsvProcessingService
         } catch (UnavailableStream | CsvException $e) {
             logger()->error("CSV Header Reading Error: " . $e->getMessage(), ['path' => $filePath, 'disk' => $disk]);
             throw new \Exception("Error reading CSV headers: " . $e->getMessage());
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             logger()->error("General CSV Header Reading Error: " . $e->getMessage(), ['path' => $filePath, 'disk' => $disk]);
             throw new \Exception("An unexpected error occurred while reading CSV headers.");
         } finally {
@@ -77,7 +115,7 @@ class CsvProcessingService
         } catch (UnavailableStream | CsvException $e) {
             logger()->error("CSV Record Reading Error: " . $e->getMessage(), ['path' => $filePath, 'disk' => $disk]);
             throw new \Exception("Error reading CSV records: " . $e->getMessage());
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
             logger()->error("General CSV Record Reading Error: " . $e->getMessage(), ['path' => $filePath, 'disk' => $disk]);
             throw new \Exception("An unexpected error occurred while preparing CSV records.");
         }
@@ -108,7 +146,7 @@ class CsvProcessingService
         } catch (UnavailableStream | CsvException $e) {
              logger()->error("CSV Row Counting Error: " . $e->getMessage(), ['path' => $filePath, 'disk' => $disk]);
             throw new \Exception("Error counting CSV rows: " . $e->getMessage());
-        } catch (\Throwable $e) {
+        } catch (Throwable $e) {
              logger()->error("General CSV Row Counting Error: " . $e->getMessage(), ['path' => $filePath, 'disk' => $disk]);
              throw new \Exception("An unexpected error occurred while counting CSV rows.");
         } finally {

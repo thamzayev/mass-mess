@@ -21,6 +21,11 @@ class SmtpConfiguration extends Model
         'password' => 'encrypted',
     ];
 
+    // Never include the SMTP password when the model is serialized (arrays, JSON, logs).
+    protected $hidden = [
+        'password',
+    ];
+
     protected static function boot()
     {
         parent::boot();

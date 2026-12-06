@@ -2,8 +2,14 @@
 
 namespace App\Filament\Resources\EmailBatchResource\RelationManagers;
 
+use Filament\Schemas\Schema;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\DateTimePicker;
+use Filament\Forms\Components\Textarea;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Actions\ViewAction;
 use Filament\Forms;
-use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -14,17 +20,17 @@ class EmailTrackingEventsRelationManager extends RelationManager
 
     protected static ?string $navigationTitle = 'Tracking Events';
 
-    public function form(Form $form): Form
+    public function form(Schema $schema): Schema
     {
         // Usually read-only view in relation manager
-        return $form
-            ->schema([
-                 Forms\Components\TextInput::make('recipient_identifier')->readOnly(),
-                 Forms\Components\TextInput::make('type')->readOnly(),
-                 Forms\Components\DateTimePicker::make('tracked_at')->readOnly(),
-                 Forms\Components\TextInput::make('ip_address')->readOnly(),
-                 Forms\Components\Textarea::make('user_agent')->readOnly()->columnSpanFull(),
-                 Forms\Components\Textarea::make('link_url')->readOnly()->columnSpanFull(),
+        return $schema
+            ->components([
+                 TextInput::make('recipient_identifier')->readOnly(),
+                 TextInput::make('type')->readOnly(),
+                 DateTimePicker::make('tracked_at')->readOnly(),
+                 TextInput::make('ip_address')->readOnly(),
+                 Textarea::make('user_agent')->readOnly()->columnSpanFull(),
+                 Textarea::make('link_url')->readOnly()->columnSpanFull(),
             ]);
     }
 
@@ -34,27 +40,27 @@ class EmailTrackingEventsRelationManager extends RelationManager
          return $table
              ->recordTitleAttribute('recipient_identifier') // Or another suitable attribute
              ->columns([
-                Tables\Columns\TextColumn::make('recipient_identifier')
+                TextColumn::make('recipient_identifier')
                     ->searchable(),
-                Tables\Columns\TextColumn::make('type')
+                TextColumn::make('type')
                     ->badge()
                     ->colors([
                         'success' => 'open',
                         'info' => 'click',
                     ]),
-                Tables\Columns\TextColumn::make('link_url')
+                TextColumn::make('link_url')
                     ->label('Clicked URL')
                     ->limit(50)
                     ->tooltip(fn ($record) => $record?->link_url)
                     ->visible(fn ($record) => $record?->type === 'click'),
-                Tables\Columns\TextColumn::make('tracked_at')
+                TextColumn::make('tracked_at')
                     ->dateTime()
                     ->sortable(),
-                Tables\Columns\TextColumn::make('ip_address')
+                TextColumn::make('ip_address')
                     ->toggleable(isToggledHiddenByDefault: true),
              ])
              ->filters([
-                 Tables\Filters\SelectFilter::make('type')
+                 SelectFilter::make('type')
                     ->options([
                         'open' => 'Open',
                         'click' => 'Click',
@@ -63,12 +69,12 @@ class EmailTrackingEventsRelationManager extends RelationManager
              ->headerActions([
                  // Tables\Actions\CreateAction::make(), // Don't allow creating from here
              ])
-             ->actions([
-                  Tables\Actions\ViewAction::make(),
+             ->recordActions([
+                  ViewAction::make(),
                  // Tables\Actions\EditAction::make(), // Don't allow editing
                  // Tables\Actions\DeleteAction::make(), // Maybe allow deleting?
              ])
-             ->bulkActions([
+             ->toolbarActions([
                  // Tables\Actions\BulkActionGroup::make([
                  //     Tables\Actions\DeleteBulkAction::make(),
                  // ]),
