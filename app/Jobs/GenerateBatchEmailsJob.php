@@ -2,6 +2,8 @@
 
 namespace App\Jobs;
 
+use App\Notifications\BatchGenerationCompleted;
+use App\Notifications\BatchGenerationFailed;
 use App\Models\Email;
 use App\Models\EmailBatch;
 use App\Services\EmailTemplateService;
@@ -42,9 +44,12 @@ class GenerateBatchEmailsJob implements ShouldQueue
              Email::where('email_batch_id', $batch->id)->delete();
         }
 
-        $dataRows = $this->batch->data_rows ?? [];
-        $dataRows = json_decode($dataRows, true);
-        $staticAttachments = $this->batch->attachment_paths ?? [];
+        // data_rows is a JSON array; older batches stored it as a JSON-encoded string.
+        $dataRows = $batch->data_rows ?? [];
+        if (is_string($dataRows)) {
+            $dataRows = json_decode($dataRows, true) ?: [];
+        }
+        $staticAttachments = $batch->attachment_paths ?? [];
         $personalizedAttachmentsConfig = $batch->personalizedAttachments;
         $totalRows = count($dataRows);
         $generatedCount = 0;
@@ -55,31 +60,38 @@ class GenerateBatchEmailsJob implements ShouldQueue
                 $row['_index'] = $index;
                 $row['_email_batch_id'] = $batch->id;
 
-                $toAddress = $templateService->replacePlaceholders($batch->email_to, $row);
+                // Plain-text fields: values are inserted as-is.
+                $toAddress = trim($templateService->replacePlaceholders($batch->email_to, $row));
                 $ccAddress = $batch->email_cc ? $templateService->replacePlaceholders($batch->email_cc, $row) : null;
                 $bccAddress = $batch->email_bcc ? $templateService->replacePlaceholders($batch->email_bcc, $row) : null;
                 $subject = $templateService->replacePlaceholders($batch->email_subject, $row);
-                $body = $templateService->replacePlaceholders($batch->email_body, $row);
 
-                if($batch->tracking_enabled){
-                    $body = $templateService->embedTrackingPixel($body, $batch->id, $toAddress); // Embed tracking pixel
+                // HTML body: values are HTML-escaped.
+                $body = $templateService->replacePlaceholders($batch->email_body, $row, true);
+
+                if ($batch->tracking_enabled) {
+                    $body = $templateService->rewriteLinks($body, $batch->id, $toAddress);
+                    $body = $templateService->embedTrackingPixel($body, $batch->id, $toAddress);
                 }
-                Log::info($body);
+
                 $currentAttachments = [];
 
-                if ($this->batch->has_personalized_attachments && $personalizedAttachmentsConfig->isNotEmpty()) {
+                if ($batch->has_personalized_attachments && $personalizedAttachmentsConfig->isNotEmpty()) {
                     foreach ($personalizedAttachmentsConfig as $config) {
                         $compiledFilename = $templateService->replacePlaceholders($config->filename, $row);
                         $safeFilename = preg_replace('/[^A-Za-z0-9\.\-\_]/', '_', $compiledFilename);
+                        $safeFilename = ltrim($safeFilename, '.');
                         if (!str_ends_with(strtolower($safeFilename), '.pdf')) {
                             $safeFilename .= '.pdf';
                         }
 
-                        $headerHtml = $config->header ? $templateService->replacePlaceholders($config->header, $row) : '';
-                        $templateBody = $templateService->replacePlaceholders($config->template, $row);
-                        $footerHtml = $config->footer ? $templateService->replacePlaceholders($config->footer, $row) : '';
-
-                        $htmlContent = $pdfService->generateHtmlContent($templateBody, $row, $headerHtml, $footerHtml);
+                        // generateHtmlContent() replaces the placeholders (once, HTML-escaped).
+                        $htmlContent = $pdfService->generateHtmlContent(
+                            $config->template,
+                            $row,
+                            $config->header ?? '',
+                            $config->footer ?? ''
+                        );
                         $pdfContent = $pdfService->generatePdfContent($htmlContent);
 
                         $pdfPath = "personalized-attachments/batch_{$batch->id}/row_{$index}/{$safeFilename}";
@@ -91,7 +103,6 @@ class GenerateBatchEmailsJob implements ShouldQueue
                 }
 
                 $currentAttachments = array_merge($currentAttachments, $staticAttachments);
-
 
                 Email::create([
                     'email_batch_id' => $batch->id,
@@ -111,19 +122,19 @@ class GenerateBatchEmailsJob implements ShouldQueue
 
             } catch (Throwable $e) {
                 $failedCount++;
+                // Recipient data is not logged: it is personal data.
                 Log::error("Failed to generate email for row {$index} in Batch ID: {$batch->id}. Error: " . $e->getMessage(), [
                     'exception' => $e,
-                    'row_data' => $row
                 ]);
-                 Email::create([
+                Email::create([
                     'email_batch_id' => $batch->id,
                     'user_id' => $batch->user_id,
-                    'to_address' => $templateService->replacePlaceholders($this->batch->email_to, $row, true), // Attempt placeholder replacement safely
-                    'subject' => $templateService->replacePlaceholders($this->batch->email_subject, $row, true),
+                    'to_address' => $templateService->replacePlaceholders($batch->email_to, $row),
+                    'subject' => $templateService->replacePlaceholders($batch->email_subject, $row),
                     'body' => 'Error during generation.',
                     'status' => 'failed',
                     'error_message' => 'Generation failed: ' . $e->getMessage(),
-                 ]);
+                ]);
             }
 
             if ($index % 10 === 0 || $index === $totalRows - 1) {
@@ -148,7 +159,7 @@ class GenerateBatchEmailsJob implements ShouldQueue
         Log::info("Finished email generation for Batch ID: {$batch->id}. Generated: {$generatedCount}, Failed: {$failedCount}. Final Status: {$finalStatus}");
 
         $batch->user->notify(
-            new \App\Notifications\BatchGenerationCompleted($this->batch, $generatedCount, $failedCount)
+            new BatchGenerationCompleted($batch, $generatedCount, $failedCount)
         );
     }
 
@@ -162,7 +173,7 @@ class GenerateBatchEmailsJob implements ShouldQueue
                  'status' => 'failed',
              ]);
 
-             $batch->user?->notify(new \App\Notifications\BatchGenerationFailed($batch, $exception->getMessage()));
+             $batch->user?->notify(new BatchGenerationFailed($batch, $exception->getMessage()));
          }
      }
 }

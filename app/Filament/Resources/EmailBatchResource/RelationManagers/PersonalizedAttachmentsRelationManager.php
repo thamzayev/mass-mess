@@ -2,8 +2,15 @@
 
 namespace App\Filament\Resources\EmailBatchResource\RelationManagers;
 
+use Filament\Schemas\Schema;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\RichEditor;
+use Filament\Forms\Components\DateTimePicker;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Actions\ViewAction;
+use Filament\Actions\BulkActionGroup;
+use Filament\Actions\DeleteBulkAction;
 use Filament\Forms;
-use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -15,22 +22,22 @@ class PersonalizedAttachmentsRelationManager extends RelationManager
     protected static ?string $navigationTitle = 'Personalized Attachments';
 
 
-    public function form(Form $form): Form
+    public function form(Schema $schema): Schema
     {
          // Read-only form for viewing details
-        return $form
-            ->schema([
-                Forms\Components\TextInput::make('recipient_identifier')
+        return $schema
+            ->components([
+                TextInput::make('recipient_identifier')
                     ->readOnly(),
-                Forms\Components\RichEditor::make('header')
+                RichEditor::make('header')
                     ->readOnly(),
-                Forms\Components\RichEditor::make('template')
+                RichEditor::make('template')
                     ->readOnly(),
-                Forms\Components\RichEditor::make('footer')
+                RichEditor::make('footer')
                     ->readOnly(),
-                Forms\Components\TextInput::make('filename')
+                TextInput::make('filename')
                     ->readOnly(),
-                 Forms\Components\DateTimePicker::make('created_at')
+                 DateTimePicker::make('created_at')
                     ->readOnly(),
             ]);
     }
@@ -40,10 +47,10 @@ class PersonalizedAttachmentsRelationManager extends RelationManager
         return $table
             ->recordTitleAttribute('recipient_identifier')
             ->columns([
-                Tables\Columns\TextColumn::make('filename')
+                TextColumn::make('filename')
                      ->searchable()
                      ->sortable(),
-                Tables\Columns\TextColumn::make('created_at')
+                TextColumn::make('created_at')
                     ->dateTime()
                     ->sortable(),
             ])
@@ -53,12 +60,12 @@ class PersonalizedAttachmentsRelationManager extends RelationManager
             ->headerActions([
                 // Tables\Actions\CreateAction::make(), // Generated automatically, cannot create manually
             ])
-            ->actions([
-                 Tables\Actions\ViewAction::make(),
+            ->recordActions([
+                 ViewAction::make(),
             ])
-            ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make(),
+            ->toolbarActions([
+                BulkActionGroup::make([
+                    DeleteBulkAction::make(),
                 ]),
             ])
              ->defaultSort('created_at', 'asc'); // Or sort by recipient_identifier

@@ -2,8 +2,14 @@
 
 namespace App\Filament\Resources\SmtpConfigurationResource\RelationManagers;
 
+use Filament\Schemas\Schema;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\DateTimePicker;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Actions\Action;
+use App\Filament\Resources\EmailBatchResource;
 use Filament\Forms;
-use Filament\Forms\Form;
 use Filament\Resources\RelationManagers\RelationManager;
 use Filament\Tables;
 use Filament\Tables\Table;
@@ -15,20 +21,20 @@ class EmailBatchesRelationManager extends RelationManager
     // Optional: Define a navigation title if needed, usually inferred
     // protected static ?string $navigationTitle = 'Related Email Batches';
 
-    public function form(Form $form): Form
+    public function form(Schema $schema): Schema
     {
         // Usually, you don't edit batches from the SMTP config relation manager
         // This form is primarily for viewing details if a modal view is used
-        return $form
-            ->schema([
-                Forms\Components\TextInput::make('status')
+        return $schema
+            ->components([
+                TextInput::make('status')
                     ->required()
                     ->maxLength(255)
                     ->readOnly(),
-                Forms\Components\TextInput::make('total_recipients')
+                TextInput::make('total_recipients')
                      ->numeric()
                      ->readOnly(),
-                Forms\Components\DateTimePicker::make('created_at')
+                DateTimePicker::make('created_at')
                      ->readOnly(),
             ]);
     }
@@ -39,10 +45,10 @@ class EmailBatchesRelationManager extends RelationManager
         return $table
             ->recordTitleAttribute('status') // Or 'id', 'created_at'
             ->columns([
-                 Tables\Columns\TextColumn::make('id')
+                 TextColumn::make('id')
                      ->label('Batch ID')
                      ->sortable(),
-                 Tables\Columns\TextColumn::make('status')
+                 TextColumn::make('status')
                     ->badge()
                     ->colors([
                         'primary' => 'pending',
@@ -50,19 +56,19 @@ class EmailBatchesRelationManager extends RelationManager
                         'success' => 'sent',
                         'danger' => 'failed',
                     ]),
-                Tables\Columns\TextColumn::make('total_recipients')
+                TextColumn::make('total_recipients')
                     ->numeric(),
-                Tables\Columns\TextColumn::make('sent_count')
+                TextColumn::make('sent_count')
                     ->numeric(),
-                Tables\Columns\TextColumn::make('failed_count')
+                TextColumn::make('failed_count')
                     ->numeric(),
-                Tables\Columns\TextColumn::make('created_at')
+                TextColumn::make('created_at')
                     ->dateTime()
                     ->sortable(),
             ])
             ->filters([
                 // Add filters if needed, e.g., by status
-                 Tables\Filters\SelectFilter::make('status')
+                 SelectFilter::make('status')
                      ->options([
                         'pending' => 'Pending',
                         'generating' => 'Generating',
@@ -74,16 +80,16 @@ class EmailBatchesRelationManager extends RelationManager
             ->headerActions([
                 // Tables\Actions\CreateAction::make(), // Don't allow creating batches from here
             ])
-            ->actions([
+            ->recordActions([
                  // Link to view the actual batch resource
-                 Tables\Actions\Action::make('view_batch')
+                 Action::make('view_batch')
                      ->label('View Batch')
                      ->icon('heroicon-o-eye')
-                     ->url(fn ($record) => \App\Filament\Resources\EmailBatchResource::getUrl('view', ['record' => $record])),
+                     ->url(fn ($record) => EmailBatchResource::getUrl('view', ['record' => $record])),
                  // Tables\Actions\EditAction::make(), // Don't edit from here
                  // Tables\Actions\DeleteAction::make(), // Deleting SMTP config should cascade or restrict
             ])
-            ->bulkActions([
+            ->toolbarActions([
                 // Tables\Actions\BulkActionGroup::make([
                 //     Tables\Actions\DeleteBulkAction::make(),
                 // ]),

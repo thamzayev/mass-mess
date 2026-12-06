@@ -2,37 +2,56 @@
 
 namespace App\Filament\Resources;
 
+use Filament\Schemas\Schema;
+use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\DateTimePicker;
+use Filament\Forms\Components\Textarea;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Actions\ViewAction;
+use Filament\Actions\BulkActionGroup;
+use Filament\Actions\DeleteBulkAction;
+use App\Filament\Resources\EmailTrackingEventResource\Pages\ListEmailTrackingEvents;
+use App\Filament\Resources\EmailTrackingEventResource\Pages\ViewEmailTrackingEvent;
 use App\Filament\Resources\EmailTrackingEventResource\Pages;
 use App\Models\EmailTrackingEvent;
 use Filament\Forms;
-use Filament\Forms\Form;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Auth;
 
 class EmailTrackingEventResource extends Resource
 {
     protected static ?string $model = EmailTrackingEvent::class;
 
-    protected static ?string $navigationIcon = 'heroicon-o-rectangle-stack';
+    protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-rectangle-stack';
 
-    public static function form(Form $form): Form
+    // Only show events that belong to the current user's batches.
+    public static function getEloquentQuery(): Builder
     {
-        return $form
-            ->schema([
-                Forms\Components\Select::make('email_batch_id')
-                    ->relationship('emailBatch', 'id')
+        return parent::getEloquentQuery()
+            ->whereHas('emailBatch', fn (Builder $query) => $query->where('user_id', Auth::id()));
+    }
+
+    public static function form(Schema $schema): Schema
+    {
+        return $schema
+            ->components([
+                Select::make('email_batch_id')
+                    ->relationship('emailBatch', 'id', fn (Builder $query) => $query->where('user_id', Auth::id()))
                     ->required(),
-                Forms\Components\TextInput::make('recipient_identifier')
+                TextInput::make('recipient_identifier')
                     ->required(),
-                Forms\Components\TextInput::make('type')
+                TextInput::make('type')
                     ->required(),
-                Forms\Components\DateTimePicker::make('tracked_at')
+                DateTimePicker::make('tracked_at')
                     ->required(),
-                Forms\Components\TextInput::make('ip_address'),
-                Forms\Components\Textarea::make('user_agent')
+                TextInput::make('ip_address'),
+                Textarea::make('user_agent')
                     ->columnSpanFull(),
-                Forms\Components\Textarea::make('link_url')
+                Textarea::make('link_url')
                     ->columnSpanFull(),
             ]);
     }
@@ -41,23 +60,23 @@ class EmailTrackingEventResource extends Resource
     {
         return $table
             ->columns([
-                Tables\Columns\TextColumn::make('emailBatch.id')
+                TextColumn::make('emailBatch.id')
                     ->numeric()
                     ->sortable(),
-                Tables\Columns\TextColumn::make('recipient_identifier')
+                TextColumn::make('recipient_identifier')
                     ->searchable(),
-                Tables\Columns\TextColumn::make('type')
+                TextColumn::make('type')
                     ->searchable(),
-                Tables\Columns\TextColumn::make('tracked_at')
+                TextColumn::make('tracked_at')
                     ->dateTime()
                     ->sortable(),
-                Tables\Columns\TextColumn::make('ip_address')
+                TextColumn::make('ip_address')
                     ->searchable(),
-                Tables\Columns\TextColumn::make('created_at')
+                TextColumn::make('created_at')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
-                Tables\Columns\TextColumn::make('updated_at')
+                TextColumn::make('updated_at')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
@@ -65,13 +84,12 @@ class EmailTrackingEventResource extends Resource
             ->filters([
                 //
             ])
-            ->actions([
-                Tables\Actions\ViewAction::make(),
-                Tables\Actions\EditAction::make(),
+            ->recordActions([
+                ViewAction::make(),
             ])
-            ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make(),
+            ->toolbarActions([
+                BulkActionGroup::make([
+                    DeleteBulkAction::make(),
                 ]),
             ]);
     }
@@ -86,10 +104,8 @@ class EmailTrackingEventResource extends Resource
     public static function getPages(): array
     {
         return [
-            'index' => Pages\ListEmailTrackingEvents::route('/'),
-            'create' => Pages\CreateEmailTrackingEvent::route('/create'),
-            'view' => Pages\ViewEmailTrackingEvent::route('/{record}'),
-            'edit' => Pages\EditEmailTrackingEvent::route('/{record}/edit'),
+            'index' => ListEmailTrackingEvents::route('/'),
+            'view' => ViewEmailTrackingEvent::route('/{record}'),
         ];
     }
 }

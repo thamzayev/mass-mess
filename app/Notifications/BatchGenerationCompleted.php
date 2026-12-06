@@ -2,6 +2,7 @@
 
 namespace App\Notifications;
 
+use App\Filament\Resources\EmailBatchResource;
 use App\Models\EmailBatch; // Import EmailBatch
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -66,7 +67,7 @@ class BatchGenerationCompleted extends Notification implements ShouldQueue // Op
             'actions' => [
                 [
                     'label' => 'View Batch',
-                    'url' => \App\Filament\Resources\EmailBatchResource::getUrl('view', ['record' => $this->batch->id]),
+                    'url' => EmailBatchResource::getUrl('view', ['record' => $this->batch->id]),
                     'shouldOpenInNewTab' => true,
                 ],
             ],

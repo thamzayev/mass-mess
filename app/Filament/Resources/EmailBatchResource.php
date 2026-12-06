@@ -2,6 +2,32 @@
 
 namespace App\Filament\Resources;
 
+use Filament\Schemas\Schema;
+use Filament\Schemas\Components\Section;
+use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\FileUpload;
+use Filament\Schemas\Components\Utilities\Set;
+use Filament\Schemas\Components\Utilities\Get;
+use Exception;
+use Filament\Forms\Components\Placeholder;
+use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\TagsInput;
+use Filament\Forms\Components\Toggle;
+use Filament\Forms\Components\Select;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Columns\IconColumn;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Actions\ActionGroup;
+use Filament\Actions\ViewAction;
+use Filament\Actions\Action;
+use Filament\Actions\DeleteAction;
+use Filament\Actions\BulkActionGroup;
+use Filament\Actions\DeleteBulkAction;
+use App\Filament\Resources\EmailBatchResource\RelationManagers\EmailsRelationManager;
+use App\Filament\Resources\EmailBatchResource\Pages\ListEmailBatches;
+use App\Filament\Resources\EmailBatchResource\Pages\CreateEmailBatch;
+use App\Filament\Resources\EmailBatchResource\Pages\ViewEmailBatch;
+use App\Filament\Resources\EmailBatchResource\Pages\EditEmailBatch;
 use AmidEsfahani\FilamentTinyEditor\TinyEditor;
 use App\Filament\Resources\EmailBatchResource\Pages;
 use App\Filament\Resources\EmailBatchResource\RelationManagers;
@@ -10,13 +36,14 @@ use App\Models\EmailBatch;
 use App\Services\CsvProcessingService;
 use Filament\Forms;
 use App\Jobs\SendGeneratedEmailsJob;
-use Filament\Forms\Form;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -26,7 +53,7 @@ class EmailBatchResource extends Resource
 {
     protected static ?string $model = EmailBatch::class;
 
-    protected static ?string $navigationIcon = 'heroicon-o-envelope-open';
+    protected static string | \BackedEnum | null $navigationIcon = 'heroicon-o-envelope-open';
 
     // Scope queries to the logged-in user
     public static function getEloquentQuery(): Builder
@@ -34,65 +61,85 @@ class EmailBatchResource extends Resource
         return parent::getEloquentQuery()->where('user_id', Auth::id());
     }
 
-    public static function form(Form $form): Form
+    /**
+     * Fills data_headers, data_rows and total_recipients from the uploaded CSV
+     * file on the server, so recipient data never round-trips through the browser.
+     */
+    public static function withCsvData(array $data): array
     {
-        return $form
-            ->schema([
-                Forms\Components\Section::make()
+        $path = $data['csv_file_path'] ?? null;
+        if (is_array($path)) {
+            $path = array_values($path)[0] ?? null;
+        }
+
+        if (! is_string($path) || $path === '' || ! Storage::disk('private')->exists($path)) {
+            return $data;
+        }
+
+        $csv = app(CsvProcessingService::class)->parse($path, 'private');
+
+        $data['data_headers'] = $csv['headers'];
+        $data['data_rows'] = $csv['rows'];
+        $data['total_recipients'] = $csv['total'];
+
+        return $data;
+    }
+
+    public static function form(Schema $schema): Schema
+    {
+        return $schema
+            ->components([
+                Section::make()
                     ->schema([
-                        Forms\Components\Section::make('Upload CSV File')
+                        Section::make('Upload CSV File')
                         ->schema([
-                            Forms\Components\TextInput::make('name')
+                            TextInput::make('name')
                                 ->label('Batch Name')
                                 ->placeholder('Enter a name for this batch')
                                 ->required()
                                 ->columnSpanFull(),
-                            Forms\Components\FileUpload::make('csv_file_path')
+                            FileUpload::make('csv_file_path')
                                 ->label('Upload Recipient CSV File')
                                 ->required()
-                                ->acceptedFileTypes(['text/csv', 'application/vnd.ms-excel'])
-                                ->directory('csv-uploads')
+                                ->acceptedFileTypes(['text/csv', 'text/plain', 'application/csv', 'application/vnd.ms-excel'])
+                                ->maxSize(fn (): int => (int) config('massmess.uploads.csv_max_kb'))
+                                ->disk('private')
+                                ->directory(fn (): string => 'csv-uploads/'.Auth::id())
                                 ->visibility('private')
                                 ->storeFiles(true)
-                                ->reactive()
-                                ->afterStateUpdated(function (?UploadedFile $state, Forms\Set $set, Forms\Get $get) {
-                                    if ($state) {
-                                        try {
-                                            $path = $state->store('temp/csv-uploads', ['disk' => 'private']);
-                                            $csvService = app(CsvProcessingService::class);
-                                            $headers = $csvService->getHeaders($path);
-                                            $set('csv_headers_available', true);
-                                            $set('data_headers', $headers);
+                                ->live()
+                                // Preview only: the stored rows are re-read from the saved file
+                                // on the server when the batch is saved (see the Create/Edit pages).
+                                ->afterStateUpdated(function ($state, Set $set) {
+                                    $file = is_array($state) ? (array_values($state)[0] ?? null) : $state;
 
-                                            $numberOfRows = $csvService->getTotalRows($path);
-                                            $set('total_recipients', $numberOfRows);
-
-                                            $records = $csvService->getRecords($path);
-                                            $set('csv_preview_data', array_slice($records, 0, 5)); // Preview first 5 rows
-                                            $set('data_rows', json_encode($records)); // Store records for later use
-
-
-                                        } catch (\Exception $e) {
-                                            Log::error("Error processing CSV file: " . $e->getMessage());
-                                            $set('csv_headers_available', false); // Indicate failure
-                                        }
-                                    } else {
+                                    if (! $file instanceof TemporaryUploadedFile) {
                                         $set('csv_headers_available', false);
+
+                                        return;
+                                    }
+
+                                    try {
+                                        $csv = app(CsvProcessingService::class)->parse($file->getRealPath(), null);
+                                        $set('csv_headers_available', true);
+                                        $set('data_headers', $csv['headers']);
+                                        $set('total_recipients', $csv['total']);
+                                        $set('csv_preview_data', array_slice($csv['rows'], 0, 5)); // Preview first 5 rows
+                                    } catch (Exception $e) {
+                                        Log::error('Error processing CSV file: '.$e->getMessage());
+                                        $set('csv_headers_available', false); // Indicate failure
                                     }
                                 })
                                 ->columnSpanFull(),
-                            Forms\Components\TextInput::make('total_recipients')
+                            TextInput::make('total_recipients')
                                 ->label('Total Recipients')
                                 ->disabled()
                                 ->dehydrated()
-                                ->visible(fn(Forms\Get $get) => $get('csv_headers_available'))
+                                ->visible(fn(Get $get) => $get('csv_headers_available'))
                                 ->columnSpanFull(),
-                            Forms\Components\Hidden::make('data_rows')
-                                ->disabled()
-                                ->dehydrated(),
-                            Forms\Components\Placeholder::make('csv_preview')
+                            Placeholder::make('csv_preview')
                                 ->label('Data Preview (First 5 Rows)')
-                                ->content(function (Forms\Get $get): HtmlString {
+                                ->content(function (Get $get): HtmlString {
                                     $headers = $get('data_headers');
                                     $previewData = $get('csv_preview_data');
 
@@ -127,31 +174,31 @@ class EmailBatchResource extends Resource
 
                                     return new HtmlString($tableHtml);
                                 })
-                                ->visible(fn(Forms\Get $get) => $get('csv_headers_available'))
+                                ->visible(fn(Get $get) => $get('csv_headers_available'))
                                 ->columnSpanFull(),
                         ]),
-                    Forms\Components\Section::make('Email Configuration')
+                    Section::make('Email Configuration')
                         ->description('Configure the email settings and content.')
                         ->schema([
-                            Forms\Components\Section::make()
+                            Section::make()
                                 ->schema([
-                                    Forms\Components\Section::make('Email Content')
+                                    Section::make('Email Content')
                                         ->description('Customize the email content and attachments.')
                                         ->schema([
-                                            Forms\Components\TextInput::make('email_to')
+                                            TextInput::make('email_to')
                                                 ->label('Recipient Email Address')
                                                 ->placeholder('Enter the email address to send to.')
                                                 ->required()
                                                 ->columnSpanFull(),
-                                            Forms\Components\TextInput::make('email_cc')
+                                            TextInput::make('email_cc')
                                                 ->label('CC Email Address')
                                                 ->placeholder('Enter CC email addresses, separated by commas.')
                                                 ->columnSpanFull(),
-                                            Forms\Components\TextInput::make('email_bcc')
+                                            TextInput::make('email_bcc')
                                                 ->label('BCC Email Address')
                                                 ->placeholder('Enter BCC email addresses, separated by commas.')
                                                 ->columnSpanFull(),
-                                            Forms\Components\TextInput::make('email_subject')
+                                            TextInput::make('email_subject')
                                                 ->label('Email Subject')
                                                 ->hint('Use [[ column_name ]] for dynamic content.') // Adjust hint based on syntax
                                                 ->required()
@@ -167,24 +214,28 @@ class EmailBatchResource extends Resource
                                         ->extraAttributes([
                                             'style' => 'background-color:#e9eaeb',
                                         ]),
-                                    Forms\Components\Section::make('Attachments')
+                                    Section::make('Attachments')
                                         ->description('Add static or personalized attachments.')
                                         ->schema([
-                                            Forms\Components\FileUpload::make('attachment_paths')
+                                            FileUpload::make('attachment_paths')
                                                 ->label('Static Attachments')
                                                 ->multiple()
                                                 ->acceptedFileTypes(['application/pdf', 'image/*'])
+                                                ->maxSize(fn (): int => (int) config('massmess.uploads.attachment_max_kb'))
+                                                // Original file names are kept (they become the attachment
+                                                // names), so each upload gets its own folder to avoid
+                                                // overwriting files of other batches or users.
                                                 ->preserveFilenames()
                                                 ->storeFiles()
                                                 ->disk('private')
-                                                ->directory('static-attachments')
+                                                ->directory(fn (): string => 'static-attachments/'.Auth::id().'/'.Str::ulid())
                                                 ->visibility('private')
                                                 ->columnSpanFull(),
-                                            Forms\Components\Repeater::make('personalizedAttachments')
+                                            Repeater::make('personalizedAttachments')
                                                 ->relationship('personalizedAttachments')
                                                 ->label('Personalized Attachments')
                                                 ->schema([
-                                                    Forms\Components\TextInput::make('filename')
+                                                    TextInput::make('filename')
                                                         ->label('Attachment Filename')
                                                         ->placeholder('Enter the anticipted filename for the attachment.')
                                                         ->hint('Use [[ column_name ]] for dynamic content.')
@@ -207,8 +258,8 @@ class EmailBatchResource extends Resource
                                                         ->setConvertUrls(false),
 
                                                 ])
-                                                ->required(fn(Forms\Get $get): bool => $get('has_personalized_attachments')) // Require if toggle is on
-                                                ->visible(fn(Forms\Get $get): bool => $get('has_personalized_attachments')) // Show if toggle is on
+                                                ->required(fn(Get $get): bool => $get('has_personalized_attachments')) // Require if toggle is on
+                                                ->visible(fn(Get $get): bool => $get('has_personalized_attachments')) // Show if toggle is on
                                                 ->collapsible()
                                                 ->cloneable()
                                                 ->columnSpanFull(),
@@ -220,32 +271,32 @@ class EmailBatchResource extends Resource
 
 
 
-                            Forms\Components\Section::make('Additional Settings')
+                            Section::make('Additional Settings')
                                 ->description('Configure additional settings for the email batch.')
                                 ->schema([
-                                    Forms\Components\TagsInput::make('data_headers')
+                                    TagsInput::make('data_headers')
                                         ->label('Available CSV Headers')
                                         ->placeholder('Headers found in the uploaded CSV file are below.')
-                                        ->visible(fn(Forms\Get $get) => $get('csv_headers_available'))
+                                        ->visible(fn(Get $get) => $get('csv_headers_available'))
                                         ->disabled()
                                         ->dehydrated(true)
                                         ->tagPrefix('[[')
                                         ->tagSuffix(']]')
                                         ->hint('Use these headers in your email templates.'),
-                                    Forms\Components\Toggle::make('has_personalized_attachments')
+                                    Toggle::make('has_personalized_attachments')
                                         ->label('Enable Personalized Attachment?')
-                                        ->reactive(),
-                                    Forms\Components\Toggle::make('tracking_enabled')
+                                        ->live(),
+                                    Toggle::make('tracking_enabled')
                                         ->label('Enable Email Open/Click Tracking?')
                                         ->default(false),
                                 ])
                                 ->columnSpan(1),
 
                         ])->columns(4),
-                    Forms\Components\Section::make('Email Connection Configuration')
+                    Section::make('Email Connection Configuration')
                         ->description('Select the SMTP configuration to use for sending emails.')
                         ->schema([
-                            Forms\Components\Select::make('smtp_configuration_id')
+                            Select::make('smtp_configuration_id')
                                 ->label('Select SMTP Configuration')
                                 ->relationship(
                                     name: 'smtpConfiguration',
@@ -265,17 +316,17 @@ class EmailBatchResource extends Resource
     {
         return $table
             ->columns([
-                Tables\Columns\TextColumn::make('id')
+                TextColumn::make('id')
                     ->sortable(),
-                Tables\Columns\TextColumn::make('name')
+                TextColumn::make('name')
                     ->label('Batch Name')
                     ->searchable()
                     ->sortable(),
-                Tables\Columns\TextColumn::make('smtpConfiguration.name')
+                TextColumn::make('smtpConfiguration.name')
                     ->label('SMTP Config')
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: true),
-                Tables\Columns\TextColumn::make('status')
+                TextColumn::make('status')
                     ->badge()
                     ->colors([
                         'gray' => 'draft',
@@ -284,24 +335,24 @@ class EmailBatchResource extends Resource
                         'danger' => 'failed',
                     ])
                     ->searchable(),
-                Tables\Columns\TextColumn::make('total_recipients')
+                TextColumn::make('total_recipients')
                     ->numeric(),
-                Tables\Columns\TextColumn::make('generated_count')
+                TextColumn::make('generated_count')
                     ->numeric(),
-                Tables\Columns\TextColumn::make('sent_count')
+                TextColumn::make('sent_count')
                     ->numeric(),
-                Tables\Columns\TextColumn::make('failed_count')
+                TextColumn::make('failed_count')
                     ->numeric(),
-                Tables\Columns\IconColumn::make('tracking_enabled')
+                IconColumn::make('tracking_enabled')
                     ->label('Tracking')
                     ->boolean(),
-                Tables\Columns\TextColumn::make('created_at')
+                TextColumn::make('created_at')
                     ->dateTime()
                     ->sortable()
                     ->toggleable(isToggledHiddenByDefault: false),
             ])
             ->filters([
-                Tables\Filters\SelectFilter::make('status')
+                SelectFilter::make('status')
                     ->options([
                         'pending' => 'Pending',
                         'generating' => 'Generating',
@@ -309,20 +360,20 @@ class EmailBatchResource extends Resource
                         'sent' => 'Sent',
                         'failed' => 'Failed',
                     ]),
-                Tables\Filters\SelectFilter::make('smtp_configuration_id')
+                SelectFilter::make('smtp_configuration_id')
                     ->label('SMTP Config')
                     ->relationship('smtpConfiguration', 'name', fn(Builder $query) => $query->where('user_id', Auth::id())),
 
             ])
-            ->actions([
-                Tables\Actions\ActionGroup::make([
-                    Tables\Actions\ViewAction::make(),
-                    Tables\Actions\Action::make('clone')
+            ->recordActions([
+                ActionGroup::make([
+                    ViewAction::make(),
+                    Action::make('clone')
                         ->label('Clone (Coming Soon)')
                         ->icon('heroicon-o-document-duplicate')
                         ->color('info')
                         ->url(fn (EmailBatch $record): string => static::getUrl('create', ['clone_from' => $record->id])),
-                    Tables\Actions\Action::make('generate')
+                    Action::make('generate')
                         ->label('Generate')
                         ->icon('heroicon-o-play-circle') // Or 'heroicon-o-arrow-path' for retry
                         ->color('primary')
@@ -352,7 +403,7 @@ class EmailBatchResource extends Resource
                         ->visible(fn (EmailBatch $record): bool => in_array($record->status, ['draft', 'failed'])), // Show only for draft or failed
 
                     // Add the Send Emails Action
-                    Tables\Actions\Action::make('sendEmails')
+                    Action::make('sendEmails')
                         ->label('Send Emails')
                         ->icon('heroicon-o-paper-airplane')
                         ->color('success')
@@ -378,7 +429,7 @@ class EmailBatchResource extends Resource
                         })
                         ->visible(fn (EmailBatch $record): bool => $record->status === 'generated'), // Only show if emails are generated
 
-                    Tables\Actions\Action::make('resetToDraft')
+                    Action::make('resetToDraft')
                         ->label('Reset to Draft')
                         ->icon('heroicon-o-arrow-path')
                         ->color('danger')
@@ -405,13 +456,13 @@ class EmailBatchResource extends Resource
                                     ->body("Email Batch ID {$record->id} has been reset to draft. All associated emails have been deleted.")
                                     ->success()
                                     ->send();
-                            } catch (\Exception $e) {
+                            } catch (Exception $e) {
                                 Log::error("Error resetting EmailBatch ID {$record->id} to draft: " . $e->getMessage(), ['exception' => $e]);
                                 Notification::make()->danger()->title('Reset Failed')->body('An unexpected error occurred: ' . $e->getMessage())->send();
                             }
                         })
                         ->visible(fn (EmailBatch $record): bool => in_array($record->status, ['generating', 'generated', 'sending', 'failed'])),
-                        Tables\Actions\DeleteAction::make()
+                        DeleteAction::make()
                             ->requiresConfirmation()
                             ->modalHeading('Delete Email Batch')
                             ->modalDescription('Are you sure you want to delete this email batch? This action cannot be undone.')
@@ -421,9 +472,9 @@ class EmailBatchResource extends Resource
                             }),
                 ]),
             ])
-            ->bulkActions([
-                Tables\Actions\BulkActionGroup::make([
-                    Tables\Actions\DeleteBulkAction::make(),
+            ->toolbarActions([
+                BulkActionGroup::make([
+                    DeleteBulkAction::make(),
                     // Add bulk actions like retry failed maybe?
                 ]),
             ])
@@ -433,7 +484,7 @@ class EmailBatchResource extends Resource
     public static function getRelations(): array
     {
         return [
-            RelationManagers\EmailsRelationManager::class,
+            EmailsRelationManager::class,
             //RelationManagers\EmailTrackingEventsRelationManager::class,
         ];
     }
@@ -441,10 +492,10 @@ class EmailBatchResource extends Resource
     public static function getPages(): array
     {
         return [
-            'index' => Pages\ListEmailBatches::route('/'),
-            'create' => Pages\CreateEmailBatch::route('/create'),
-            'view' => Pages\ViewEmailBatch::route('/{record}'),
-            'edit' => Pages\EditEmailBatch::route('/{record}/edit'),
+            'index' => ListEmailBatches::route('/'),
+            'create' => CreateEmailBatch::route('/create'),
+            'view' => ViewEmailBatch::route('/{record}'),
+            'edit' => EditEmailBatch::route('/{record}/edit'),
         ];
     }
 }

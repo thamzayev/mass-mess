@@ -2,6 +2,8 @@
 
 namespace App\Filament\Resources\EmailBatchResource\Pages;
 
+use Filament\Actions\ViewAction;
+use Filament\Actions\DeleteAction;
 use App\Filament\Resources\EmailBatchResource;
 use App\Jobs\GenerateBatchEmailsJob;
 use Filament\Actions;
@@ -13,12 +15,17 @@ class EditEmailBatch extends EditRecord
 {
     protected static string $resource = EmailBatchResource::class;
 
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        return EmailBatchResource::withCsvData($data);
+    }
+
     protected function getHeaderActions(): array
     {
         return [
-            Actions\ViewAction::make(),
+            ViewAction::make(),
             //$this->getGenerateEmailsAction(),
-            Actions\DeleteAction::make(),
+            DeleteAction::make(),
         ];
     }
 

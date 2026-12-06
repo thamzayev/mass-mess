@@ -2,174 +2,116 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\EmailBatch; // Optional: To verify batch exists
+use App\Models\EmailBatch;
 use App\Models\EmailTrackingEvent;
+use App\Support\Base64Url;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log; // For logging errors
-use Illuminate\Support\Facades\Response; // For creating custom responses
-use Illuminate\Support\Str; // For URL decoding helper
-use Throwable; // For catching exceptions
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
+/**
+ * Public endpoints that record e-mail opens and link clicks.
+ *
+ * The tracking URLs are signed when the e-mail is generated. A request with a
+ * missing or invalid signature records nothing, and a click request is never
+ * redirected to a URL it supplies (otherwise this would be an open redirect).
+ */
 class TrackingController extends Controller
 {
     // Transparent 1x1 pixel GIF
     protected const TRACKING_PIXEL = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
-    /**
-     * Tracks an email open event.
-     * Logs the event and returns a transparent pixel image.
-     *
-     * @param Request $request
-     * @param int $batchId
-     * @param string $recipientIdentifier Base64 URL-safe encoded identifier
-     * @return \Illuminate\Http\Response
-     */
-    public function trackOpen(Request $request, int $batchId, string $encodedRecipientIdentifier)
+    public function trackOpen(Request $request, int $batchId, string $encodedRecipientIdentifier): Response
     {
-        try {
-             // Basic validation: Check if tracking is globally enabled
-             if (!config('app.email_tracking_enabled', true)) {
-                 return $this->pixelResponse();
-             }
-
-            // Decode recipient identifier if needed (ensure it was encoded safely)
-            // Example assumes base64 URL-safe encoding without padding
-            $recipientIdentifier = $this->safeBase64UrlDecode($encodedRecipientIdentifier);
-            if (!$recipientIdentifier) {
-                 Log::warning("Tracking open: Invalid recipient identifier received.", ['encoded' => $encodedRecipientIdentifier]);
-                 return $this->pixelResponse(); // Return pixel even on error to avoid broken images
-            }
-
-
-            // Optional: Verify the EmailBatch exists and belongs to a user if needed
-            // $batch = EmailBatch::find($batchId);
-            // if (!$batch || !$batch->tracking_enabled) {
-            //     return $this->pixelResponse();
-            // }
-
-            EmailTrackingEvent::create([
-                'email_batch_id' => $batchId,
-                'recipient_identifier' => $recipientIdentifier,
-                'type' => 'open',
-                'tracked_at' => now(),
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-                'link_url' => null, // Not applicable for open
-            ]);
-
-        } catch (Throwable $e) {
-            // Log the error but still return the pixel to avoid broken images in emails
-            Log::error("Error tracking email open: " . $e->getMessage(), [
-                'batch_id' => $batchId,
-                'recipient_identifier' => $recipientIdentifier ?? $encodedRecipientIdentifier, // Log decoded or encoded
-                'exception' => $e
-            ]);
+        if (! $request->hasValidSignature() || ! $this->trackingEnabledFor($batchId)) {
+            return $this->pixelResponse();
         }
 
-        // Always return the transparent pixel response
+        $recipientIdentifier = Base64Url::decode($encodedRecipientIdentifier);
+
+        if ($recipientIdentifier !== null) {
+            $this->record($request, $batchId, $recipientIdentifier, 'open');
+        }
+
         return $this->pixelResponse();
     }
 
-    /**
-     * Tracks an email link click event.
-     * Logs the event and redirects the user to the original URL.
-     *
-     * @param Request $request
-     * @param int $batchId
-     * @param string $recipientIdentifier Base64 URL-safe encoded identifier
-     * @param string $encodedUrl Base64 URL-safe encoded original URL
-     * @return \Illuminate\Http\RedirectResponse
-     */
-    public function trackClick(Request $request, int $batchId, string $encodedRecipientIdentifier, string $encodedUrl)
+    public function trackClick(Request $request, int $batchId, string $encodedRecipientIdentifier, string $encodedUrl): RedirectResponse
     {
-        $originalUrl = null; // Initialize
-        $recipientIdentifier = null;
-
-        try {
-             // Basic validation: Check if tracking is globally enabled
-             if (!config('app.email_tracking_enabled', true)) {
-                 // Decode URL to redirect anyway, just don't track
-                 $originalUrl = $this->safeBase64UrlDecode($encodedUrl);
-                 return redirect()->away($originalUrl ?: '/'); // Redirect to decoded URL or fallback
-             }
-
-            // Decode identifiers and URL
-            $recipientIdentifier = $this->safeBase64UrlDecode($encodedRecipientIdentifier);
-            $originalUrl = $this->safeBase64UrlDecode($encodedUrl);
-
-            // Validate decoded data
-            if (!$recipientIdentifier) {
-                 Log::warning("Tracking click: Invalid recipient identifier received.", ['encoded' => $encodedRecipientIdentifier]);
-                 // Still try to redirect if URL is valid
-                 return redirect()->away($originalUrl ?: '/');
-            }
-            if (!$originalUrl || !filter_var($originalUrl, FILTER_VALIDATE_URL)) {
-                Log::error("Tracking click: Invalid original URL received or failed validation.", ['encoded' => $encodedUrl, 'decoded' => $originalUrl]);
-                // Redirect to a safe fallback page
-                return redirect('/'); // Or a dedicated error page
-            }
-
-
-            // Optional: Verify the EmailBatch exists and belongs to a user if needed
-            // $batch = EmailBatch::find($batchId);
-            // if (!$batch || !$batch->tracking_enabled) {
-            //     // Don't log, just redirect
-            //     return redirect()->away($originalUrl);
-            // }
-
-            EmailTrackingEvent::create([
-                'email_batch_id' => $batchId,
-                'recipient_identifier' => $recipientIdentifier,
-                'type' => 'click',
-                'tracked_at' => now(),
-                'ip_address' => $request->ip(),
-                'user_agent' => $request->userAgent(),
-                'link_url' => $originalUrl, // Store the decoded original URL
-            ]);
-
-            // Redirect to the original URL
-            return redirect()->away($originalUrl);
-
-        } catch (Throwable $e) {
-            Log::error("Error tracking email click: " . $e->getMessage(), [
-                'batch_id' => $batchId,
-                 'recipient_identifier' => $recipientIdentifier ?? $encodedRecipientIdentifier,
-                'encoded_url' => $encodedUrl,
-                'original_url' => $originalUrl, // Include decoded URL if available
-                'exception' => $e
-            ]);
-
-            // If something goes wrong, still try to redirect the user gracefully
-            return redirect()->away($originalUrl ?: '/'); // Redirect to original URL if decoded, else fallback
+        // Without a valid signature the target URL cannot be trusted.
+        if (! $request->hasValidSignature()) {
+            abort(403);
         }
+
+        $originalUrl = Base64Url::decode($encodedUrl);
+
+        if (! self::isSafeRedirectUrl($originalUrl)) {
+            abort(404);
+        }
+
+        if ($this->trackingEnabledFor($batchId)) {
+            $recipientIdentifier = Base64Url::decode($encodedRecipientIdentifier);
+
+            if ($recipientIdentifier !== null) {
+                $this->record($request, $batchId, $recipientIdentifier, 'click', $originalUrl);
+            }
+        }
+
+        return redirect()->away($originalUrl);
     }
 
     /**
-     * Helper function to return the transparent pixel response.
-     *
-     * @return \Illuminate\Http\Response
+     * Only absolute http(s) URLs may be redirected to.
      */
-    protected function pixelResponse(): \Illuminate\Http\Response
+    public static function isSafeRedirectUrl(?string $url): bool
     {
-        $pixelData = base64_decode(self::TRACKING_PIXEL);
-        return Response::make($pixelData, 200, [
+        if ($url === null || filter_var($url, FILTER_VALIDATE_URL) === false) {
+            return false;
+        }
+
+        return in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true);
+    }
+
+    protected function trackingEnabledFor(int $batchId): bool
+    {
+        if (! config('app.email_tracking_enabled')) {
+            return false;
+        }
+
+        return EmailBatch::whereKey($batchId)->where('tracking_enabled', true)->exists();
+    }
+
+    protected function record(Request $request, int $batchId, string $recipientIdentifier, string $type, ?string $url = null): void
+    {
+        try {
+            EmailTrackingEvent::create([
+                'email_batch_id' => $batchId,
+                'recipient_identifier' => mb_substr($recipientIdentifier, 0, 255),
+                'type' => $type,
+                'tracked_at' => now(),
+                'ip_address' => $request->ip(),
+                'user_agent' => mb_substr((string) $request->userAgent(), 0, 1000),
+                'link_url' => $url,
+            ]);
+        } catch (Throwable $e) {
+            // Never break the image or the redirect because tracking failed.
+            Log::error('Failed to record e-mail tracking event.', [
+                'batch_id' => $batchId,
+                'type' => $type,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    protected function pixelResponse(): Response
+    {
+        return response(base64_decode(self::TRACKING_PIXEL), 200, [
             'Content-Type' => 'image/gif',
             'Cache-Control' => 'no-cache, no-store, must-revalidate, private',
             'Pragma' => 'no-cache',
             'Expires' => '0',
         ]);
     }
-
-     /**
-      * Safely decodes a URL-safe base64 encoded string.
-      * Handles potential padding issues.
-      *
-      * @param string $data
-      * @return string|false
-      */
-     protected function safeBase64UrlDecode(string $data)
-     {
-         $decoded = base64_decode(str_pad(strtr($data, '-_', '+/'), strlen($data) % 4, '=', STR_PAD_RIGHT), true);
-         return $decoded; // Returns false on failure
-     }
 }

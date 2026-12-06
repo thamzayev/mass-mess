@@ -71,7 +71,7 @@ class SendGeneratedEmailsJob implements ShouldQueue
         })->all();
 
         $batchId = $this->batchId;
-        Log::info("Dispatching email sending batch for Batch ID: {$batchId}:", $jobs);
+        Log::info("Dispatching email sending batch for Batch ID: {$batchId}.", ["jobs" => count($jobs)]);
         // Dispatch the batch
         $batchJob = Bus::batch($jobs)
         ->then(function (Batch $batch) use ($batchId) { // <-- Use batchId

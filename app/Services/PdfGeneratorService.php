@@ -3,6 +3,10 @@
 namespace App\Services;
 
 
+use Exception;
+use Dompdf\Options;
+use Dompdf\Dompdf;
+use Dompdf\Exception\ImageException;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
@@ -25,7 +29,7 @@ class PdfGeneratorService
      * @param string $headerTemplate Optional HTML template for the header.
      * @param string $footerTemplate Optional HTML template for the footer.
      * @return string The fully rendered HTML content.
-     * @throws \Exception If view rendering fails.
+     * @throws Exception If view rendering fails.
      */
     public function generateHtmlContent(
         string $bodyTemplate,
@@ -34,9 +38,11 @@ class PdfGeneratorService
         string $footerTemplate = ''
     ): string {
         try {
-            $bodyHtml = $this->templateService->replacePlaceholders($bodyTemplate, $data);
-            $headerHtml = $headerTemplate ? $this->templateService->replacePlaceholders($headerTemplate, $data) : '';
-            $footerHtml = $footerTemplate ? $this->templateService->replacePlaceholders($footerTemplate, $data) : '';
+            // CSV values are HTML-escaped so they cannot inject markup (or remote
+            // resources that Dompdf would fetch) into the PDF.
+            $bodyHtml = $this->templateService->replacePlaceholders($bodyTemplate, $data, true);
+            $headerHtml = $headerTemplate ? $this->templateService->replacePlaceholders($headerTemplate, $data, true) : '';
+            $footerHtml = $footerTemplate ? $this->templateService->replacePlaceholders($footerTemplate, $data, true) : '';
 
             // Render full HTML layout using the pdf.layout view
             // Ensure 'pdf.layout' view exists and accepts these variables
@@ -51,7 +57,7 @@ class PdfGeneratorService
                 'exception' => $e,
                 'data_keys' => array_keys($data) // Avoid logging potentially sensitive data values
             ]);
-            throw new \Exception("Failed to generate PDF HTML content: " . $e->getMessage(), 0, $e);
+            throw new Exception("Failed to generate PDF HTML content: " . $e->getMessage(), 0, $e);
         }
     }
 
@@ -62,7 +68,7 @@ class PdfGeneratorService
      * @param string $paper Paper size (e.g., 'a4', 'letter').
      * @param string $orientation Paper orientation ('portrait' or 'landscape').
      * @return string The raw PDF content (binary string).
-     * @throws \Exception If PDF generation fails.
+     * @throws Exception If PDF generation fails.
      */
     public function generatePdfContent(
         string $htmlContent,
@@ -70,37 +76,44 @@ class PdfGeneratorService
         string $orientation = 'portrait'
     ): string {
         try {
-            $options = new \Dompdf\Options();
-            $options->set('isRemoteEnabled', true);
-            $options->set('isFontSubsettingEnabled', true); // Enable font subsetting for embedding
+            $options = new Options();
+            // Remote resources are needed for images in templates. Limit them
+            // with PDF_ALLOWED_REMOTE_HOSTS (see config/massmess.php).
+            $options->setIsRemoteEnabled(true);
+            $allowedHosts = config('massmess.pdf.allowed_remote_hosts', []);
+            if ($allowedHosts !== []) {
+                $options->setAllowedRemoteHosts($allowedHosts);
+            }
+            $options->setIsPhpEnabled(false);
+            $options->setIsJavascriptEnabled(false);
+            $options->setIsFontSubsettingEnabled(true); // Enable font subsetting for embedding
+            // Local files may only be read from Dompdf's own folder (bundled fonts),
+            // the app's fonts folder and the public folder.
+            $options->setChroot([base_path('vendor/dompdf/dompdf'), storage_path('fonts'), public_path()]);
 
-            // Temporary for development server
+            $verifySsl = (bool) config('massmess.pdf.verify_ssl', true);
             $context = stream_context_create([
                 'ssl' => [
-                    'verify_peer' => false, // Set to true in production if possible
-                    'verify_peer_name' => false, // Set to true in production if possible
-                    'allow_self_signed' => true, // Typically for development/trusted self-signed certs
-                ]
+                    'verify_peer' => $verifySsl,
+                    'verify_peer_name' => $verifySsl,
+                    'allow_self_signed' => ! $verifySsl,
+                ],
             ]);
 
-            // $pdf = DomPdfFacade::loadHTML($htmlContent);
-            // $pdf->setPaper($paper, $orientation);
-            // return $pdf->output();
-
             $htmlContent = $this->centerWrappedImages($htmlContent); // Center images in the HTML
-            $dompdf = new \Dompdf\Dompdf($options);
+            $dompdf = new Dompdf($options);
             $dompdf->setHttpContext($context);
             $dompdf->loadHtml($htmlContent);
             $dompdf->setPaper($paper, $orientation);
             $dompdf->render();
             return $dompdf->output();
-        } catch (\Dompdf\Exception\ImageException $e) {
+        } catch (ImageException $e) {
             logger()->error("DomPDF Image Loading Error: " . $e->getMessage(), ['exception' => $e]);
-            throw new \Exception("Failed to load an image for PDF generation: " . $e->getMessage(), 0, $e);
+            throw new Exception("Failed to load an image for PDF generation: " . $e->getMessage(), 0, $e);
         } catch (Throwable $e) {
             // Log the error
             logger()->error("DomPDF generation failed: " . $e->getMessage(), ['exception' => $e]);
-            throw new \Exception("Failed to generate PDF content using DomPDF: " . $e->getMessage(), 0, $e);
+            throw new Exception("Failed to generate PDF content using DomPDF: " . $e->getMessage(), 0, $e);
         }
     }
 
@@ -136,7 +149,7 @@ class PdfGeneratorService
      * @param string $filename The name of the file.
      * @param string $disk The storage disk name (default: 'private').
      * @return string The full storage path (directory/filename).
-     * @throws \Exception If saving fails.
+     * @throws Exception If saving fails.
      */
     public function savePdf(string $pdfContent, string $directory, string $filename, string $disk = 'private'): string
     {
@@ -148,7 +161,7 @@ class PdfGeneratorService
 
             // Attempt to save the file
             if (!Storage::disk($disk)->put($filePath, $pdfContent)) {
-                throw new \Exception("Storage::put returned false.");
+                throw new Exception("Storage::put returned false.");
             }
 
             return $filePath;
@@ -158,7 +171,7 @@ class PdfGeneratorService
                 'path' => $filePath,
                 'exception' => $e,
             ]);
-            throw new \Exception("Failed to save generated PDF to storage at path: {$filePath} on disk: {$disk}. Error: " . $e->getMessage(), 0, $e);
+            throw new Exception("Failed to save generated PDF to storage at path: {$filePath} on disk: {$disk}. Error: " . $e->getMessage(), 0, $e);
         }
     }
 
@@ -175,7 +188,7 @@ class PdfGeneratorService
      * @param string $filenameTemplate Optional user-defined filename structure.
      * @param string $disk Storage disk name (default: 'private').
      * @return string The storage path to the generated PDF file.
-     * @throws \Exception If any step in the process fails.
+     * @throws Exception If any step in the process fails.
      */
     public function generateAndSavePdf(
         string $bodyTemplate,

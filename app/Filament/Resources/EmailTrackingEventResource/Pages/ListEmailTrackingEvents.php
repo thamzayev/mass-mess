@@ -3,17 +3,11 @@
 namespace App\Filament\Resources\EmailTrackingEventResource\Pages;
 
 use App\Filament\Resources\EmailTrackingEventResource;
-use Filament\Actions;
 use Filament\Resources\Pages\ListRecords;
 
 class ListEmailTrackingEvents extends ListRecords
 {
     protected static string $resource = EmailTrackingEventResource::class;
 
-    protected function getHeaderActions(): array
-    {
-        return [
-            Actions\CreateAction::make(),
-        ];
-    }
+    // Tracking events are recorded by the system, so there is no create action.
 }
