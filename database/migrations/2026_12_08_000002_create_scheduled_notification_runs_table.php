@@ -28,7 +28,8 @@ return new class extends Migration
             $table->text('error_message')->nullable();
             $table->timestamps();
 
-            $table->index(['scheduled_notification_id', 'started_at']);
+            // Explicit short name: MySQL limits identifiers to 64 characters.
+            $table->index(['scheduled_notification_id', 'started_at'], 'sn_runs_notification_started_index');
         });
 
         // E-mails now belong either to a CSV batch or to a notification run.
@@ -43,7 +44,10 @@ return new class extends Migration
         // Records already e-mailed, for "send each record only once".
         Schema::create('scheduled_notification_sent_keys', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('scheduled_notification_id')->constrained()->cascadeOnDelete();
+            // The default foreign key name would be 66 characters, over MySQL's 64.
+            $table->foreignId('scheduled_notification_id');
+            $table->foreign('scheduled_notification_id', 'sn_sent_keys_notification_foreign')
+                ->references('id')->on('scheduled_notifications')->cascadeOnDelete();
             $table->char('key_hash', 64);
             // Null once the e-mail is pruned: the record then counts as sent.
             $table->foreignId('email_id')->nullable()->constrained()->nullOnDelete();

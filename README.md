@@ -13,7 +13,7 @@ A web application built with Laravel and Filament for sending personalized mass 
 - **Custom SMTP Configuration**: Configure your own SMTP settings for sending emails
 - **Multiple Sender Addresses**: Send emails from different addresses
 - **Batch Processing**: Create batches to manage and track your email campaigns
-- **Scheduled Notifications**: Query an external database (Oracle for now) on a schedule and e-mail the results: one e-mail per row, one digest per recipient, or grouped details such as purchase orders with their lines. See [docs/SCHEDULED_NOTIFICATIONS.md](docs/SCHEDULED_NOTIFICATIONS.md)
+- **Scheduled Notifications**: Query an external database (Oracle for now) on a schedule and e-mail the results: one e-mail per row, one digest per recipient, or grouped details such as purchase orders with their lines. The message can be written by AI (Google Gemini) from your instructions and the query results. See [docs/SCHEDULED_NOTIFICATIONS.md](docs/SCHEDULED_NOTIFICATIONS.md)
 
 ## Requirements
 
@@ -174,6 +174,9 @@ PDF_VERIFY_SSL=true
 # Scheduled notifications (see docs/SCHEDULED_NOTIFICATIONS.md)
 EXTERNAL_DB_ALLOWED_HOSTS=erp-db.example.com
 NOTIFICATIONS_MAX_ROWS=5000
+# "Generate with AI" for notification messages (Google Gemini)
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-2.5-flash
 ```
 
 All application-specific settings are in `config/massmess.php`.

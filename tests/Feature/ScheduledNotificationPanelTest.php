@@ -19,8 +19,10 @@ use App\Models\User;
 use Filament\Actions\Testing\TestAction;
 use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Mail\Events\MessageSent;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Livewire\Livewire;
 use Symfony\Component\Mailer\Transport\NullTransport;
@@ -146,6 +148,16 @@ class ScheduledNotificationPanelTest extends TestCase
     public function test_creates_a_notification_with_the_wizard(): void
     {
         FakeExternalDatabaseDriver::willReturn($this->poRows());
+        config(['services.gemini.key' => 'test-key', 'services.gemini.model' => 'gemini-test']);
+        $aiBody = '<p>[[ GROUPS ]]</p><h3>PO [[ PO_NUMBER ]] from [[ VENDOR ]]</h3>'
+            .'<table><tr><th>Item</th><th>Qty</th></tr><tr><td>[[ ROWS ]][[ ITEM ]]</td><td>[[ QTY ]][[ ENDROWS ]]</td></tr></table>'
+            .'<p>[[ ENDGROUPS ]]</p><script>alert(1)</script>';
+        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([
+            'candidates' => [['content' => ['parts' => [['text' => json_encode([
+                'subject' => 'You have [[ _group_count ]] purchase orders to approve',
+                'body' => $aiBody,
+            ])]]], 'finishReason' => 'STOP']],
+        ])]);
         $connection = $this->makeConnection($this->user);
         $smtp = $this->makeSmtp($this->user);
 
@@ -166,8 +178,12 @@ class ScheduledNotificationPanelTest extends TestCase
             ])
             ->goToNextWizardStep()
             ->fillForm(['smtp_configuration_id' => $smtp->id])
-            ->callAction(TestAction::make('generateTemplate')->schemaComponent('email_body'))
-            ->assertFormSet(['email_subject' => 'You have [[ _group_count ]] po number(s) waiting'])
+            ->callAction(TestAction::make('generateTemplate')->schemaComponent('email_body'), [
+                'instructions' => 'List the POs waiting for approval with their lines.',
+                'include_data' => true,
+            ])
+            ->assertHasNoFormErrors()
+            ->assertFormSet(['email_subject' => 'You have [[ _group_count ]] purchase orders to approve'])
             ->goToNextWizardStep()
             ->fillForm([
                 'schedule.frequency' => 'minutes',
@@ -188,7 +204,47 @@ class ScheduledNotificationPanelTest extends TestCase
         $this->assertStringContainsString('[[ GROUPS ]]', $notification->email_body);
         $this->assertStringContainsString('[[ VENDOR ]]', $notification->email_body); // header column
         $this->assertStringContainsString('[[ ROWS ]][[ ITEM ]]', $notification->email_body); // line columns
-        $this->assertStringNotContainsString('[[ APPROVER_EMAIL ]]', $notification->email_body);
+        $this->assertStringNotContainsString('<script', $notification->email_body); // sanitized
+
+        // Gemini got the instructions, the mode, the columns and the sample rows.
+        Http::assertSent(function (Request $request) {
+            $message = $request['contents'][0]['parts'][0]['text'];
+
+            return str_contains($request->url(), '/models/gemini-test:generateContent')
+                && $request->header('x-goog-api-key') === ['test-key']
+                && str_contains($message, 'List the POs waiting for approval with their lines.')
+                && str_contains($message, 'Mode: per_recipient')
+                && str_contains($message, 'Group-by column: PO_NUMBER')
+                && str_contains($message, 'Address columns (do not show): APPROVER_EMAIL')
+                && str_contains($message, '"VENDOR": "Acme"');
+        });
+    }
+
+    public function test_ai_generation_without_a_key_changes_nothing(): void
+    {
+        config(['services.gemini.key' => null]);
+        Http::fake();
+        $notification = $this->makeNotification($this->user);
+
+        Livewire::test(EditScheduledNotification::class, ['record' => $notification->id])
+            ->callAction(TestAction::make('generateTemplate')->schemaComponent('email_body'), ['instructions' => 'Anything'])
+            ->assertNotified('AI generation is not set up')
+            ->assertFormSet(['email_body' => $notification->email_body]);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_ai_generation_reports_gemini_errors(): void
+    {
+        FakeExternalDatabaseDriver::willReturn([['EMAIL' => 'a@example.test', 'DOC_ID' => 1]]);
+        config(['services.gemini.key' => 'bad-key']);
+        Http::fake(['*' => Http::response(['error' => ['message' => 'API key not valid.']], 400)]);
+        $notification = $this->makeNotification($this->user);
+
+        Livewire::test(EditScheduledNotification::class, ['record' => $notification->id])
+            ->callAction(TestAction::make('generateTemplate')->schemaComponent('email_body'), ['instructions' => 'Anything'])
+            ->assertNotified('The message was not generated')
+            ->assertFormSet(['email_body' => $notification->email_body]);
     }
 
     public function test_connection_of_another_user_cannot_be_used(): void

@@ -127,6 +127,16 @@ class OracleDriver implements ExternalDatabaseDriver
     }
 
     /**
+     * Whether the loaded Oracle client library is 18 or newer.
+     */
+    public static function clientSupportsCallTimeout(?string $clientVersion = null): bool
+    {
+        $clientVersion ??= function_exists('oci_client_version') ? (string) oci_client_version() : '';
+
+        return (int) strtok($clientVersion, '.') >= 18;
+    }
+
+    /**
      * @return resource
      */
     private function connect(DatabaseConnection $connection)
@@ -149,7 +159,8 @@ class OracleDriver implements ExternalDatabaseDriver
             throw $this->error(oci_error(), 'Could not connect');
         }
 
-        if (function_exists('oci_set_call_timeout')) {
+        // Call timeouts need Oracle Client 18 or newer; older clients raise ORA-24315.
+        if (function_exists('oci_set_call_timeout') && self::clientSupportsCallTimeout()) {
             oci_set_call_timeout($conn, 1000 * max(1, (int) config('massmess.external_databases.query_timeout', 60)));
         }
 

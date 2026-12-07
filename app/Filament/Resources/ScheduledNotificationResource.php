@@ -15,11 +15,12 @@ use App\Models\ScheduledNotificationRun;
 use App\Models\SmtpConfiguration;
 use App\Services\ExternalDatabase\QueryResult;
 use App\Services\Mail\SmtpMailer;
+use App\Services\Notifications\AiTemplateException;
+use App\Services\Notifications\AiTemplateGenerator;
 use App\Services\Notifications\EmailDraft;
 use App\Services\Notifications\NotificationComposer;
 use App\Services\Notifications\NotificationDataFetcher;
 use App\Services\Notifications\ScheduleBuilder;
-use App\Services\Notifications\TemplateGenerator;
 use Carbon\CarbonImmutable;
 use Closure;
 use Filament\Actions\Action;
@@ -57,6 +58,7 @@ use Filament\Tables\Filters\TernaryFilter;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\HtmlString;
 use Throwable;
 
@@ -261,6 +263,9 @@ class ScheduledNotificationResource extends Resource
                 ->setRelativeUrls(false)
                 ->setConvertUrls(false)
                 ->minHeight(420)
+                // The editor starts inside a hidden wizard step / tab; TinyMCE's sticky
+                // toolbar then miscalculates and covers the text area with no visible toolbar.
+                ->toolbarSticky(false)
                 ->required()
                 ->hintActions([
                     static::generateTemplateAction(),
@@ -408,23 +413,57 @@ class ScheduledNotificationResource extends Resource
 
     public static function generateTemplateAction(): Action
     {
+        $sampleRows = max(0, (int) config('massmess.scheduled_notifications.ai_sample_rows', 20));
+
         return Action::make('generateTemplate')
-            ->label('Generate from columns')
+            ->label('Generate with AI')
             ->icon('heroicon-o-sparkles')
-            ->requiresConfirmation()
-            ->modalHeading('Generate the message')
-            ->modalDescription('Writes a subject and message from the query columns and the recipient settings, replacing the current ones. You can then change the wording.')
+            ->modalHeading('Write the message with AI')
+            ->modalDescription('Gemini writes the subject and message from your instructions and the query results, replacing the current ones. Check the result with "Preview e-mails" before activating.')
             ->modalSubmitActionLabel('Generate')
-            ->action(function (Get $get, Set $set, ?ScheduledNotification $record) {
+            ->modalWidth(Width::TwoExtraLarge)
+            ->schema([
+                Textarea::make('instructions')
+                    ->label('What should the e-mail say?')
+                    ->placeholder("Examples:\n- A short reminder that the document is waiting for approval.\n- A summary of all purchase orders waiting for approval: one block per PO with vendor, date and total, then a table of its lines.\n- In Azerbaijani, formal tone.")
+                    ->rows(5)
+                    ->required()
+                    ->maxLength(4000),
+                Toggle::make('include_data')
+                    ->label('Send sample rows to Gemini')
+                    ->helperText($sampleRows > 0
+                        ? "Up to {$sampleRows} rows of the query results are sent to Google so the AI understands the data. Turn off to send column names only."
+                        : 'Only column names are sent (NOTIFICATIONS_AI_SAMPLE_ROWS is 0).')
+                    ->default($sampleRows > 0)
+                    ->disabled($sampleRows === 0),
+                Toggle::make('revise')
+                    ->label('Revise the current message instead of starting over')
+                    ->helperText('The current subject and message are sent along with your instructions.')
+                    ->default(false),
+            ])
+            ->action(function (array $data, Get $get, Set $set, ?ScheduledNotification $record) {
+                $fail = fn (string $title, string $body) => Notification::make()->title($title)->body($body)->danger()->send();
+
+                if (! AiTemplateGenerator::isConfigured()) {
+                    $fail('AI generation is not set up', 'Add GEMINI_API_KEY to the .env file.');
+
+                    return;
+                }
+
+                // Each generation is a paid API call: limit how often one user can trigger it.
+                $limiterKey = 'ai-template:'.Auth::id();
+                if (RateLimiter::tooManyAttempts($limiterKey, 10)) {
+                    $fail('Too many requests', 'Try again in '.RateLimiter::availableIn($limiterKey).' seconds.');
+
+                    return;
+                }
+                RateLimiter::hit($limiterKey, 60);
+
                 $preview = static::runPreview($get, $record);
                 $columns = $preview['result']?->columns ?? ($get('columns') ?? []);
 
                 if ($columns === []) {
-                    Notification::make()
-                        ->title('No columns known yet')
-                        ->body(($preview['error'] ?? '').' Run the query preview on the Data step first.')
-                        ->danger()
-                        ->send();
+                    $fail('No columns known yet', trim(($preview['error'] ?? '').' Run the query preview on the Data step first.'));
 
                     return;
                 }
@@ -434,16 +473,32 @@ class ScheduledNotificationResource extends Resource
                 // Columns used for the addresses are not repeated in the message.
                 preg_match_all('/\[\[\s*([A-Za-z0-9_]+)\s*\]\]/', $get('email_to').' '.$get('email_cc').' '.$get('email_bcc'), $m);
 
-                $template = app(TemplateGenerator::class)->generate(
-                    $columns,
-                    (string) $get('send_mode'),
-                    $get('send_mode') === ScheduledNotification::MODE_PER_RECIPIENT ? $get('group_by_column') : null,
-                    $preview['result']?->rows ?? [],
-                    $m[1],
-                );
+                try {
+                    $template = app(AiTemplateGenerator::class)->generate(
+                        (string) $data['instructions'],
+                        $columns,
+                        ($data['include_data'] ?? false) ? ($preview['result']?->rows ?? []) : [],
+                        (string) $get('send_mode'),
+                        $get('send_mode') === ScheduledNotification::MODE_PER_RECIPIENT ? $get('group_by_column') : null,
+                        array_values(array_unique($m[1])),
+                        ($data['revise'] ?? false) ? ['subject' => $get('email_subject'), 'body' => $get('email_body')] : null,
+                    );
+                } catch (AiTemplateException $e) {
+                    $fail('The message was not generated', $e->getMessage());
+
+                    return;
+                }
 
                 $set('email_subject', $template['subject']);
                 $set('email_body', $template['body']);
+
+                $notification = Notification::make()
+                    ->title('Message generated')
+                    ->body($template['warnings'] === []
+                        ? 'Check it with "Preview e-mails" and adjust the wording if needed.'
+                        : implode(' ', $template['warnings']).' Check it with "Preview e-mails".');
+
+                ($template['warnings'] === [] ? $notification->success() : $notification->warning())->send();
             });
     }
 

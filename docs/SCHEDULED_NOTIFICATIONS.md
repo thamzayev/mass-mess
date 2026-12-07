@@ -16,7 +16,7 @@ The first supported database is **Oracle**. Others can be added as drivers (see 
 2. **Scheduled notification** (*Automation → Scheduled Notifications*). The create page is a four-step wizard:
    1. **Data:** the connection and a `SELECT` query. *Run & preview* shows the first rows.
    2. **Recipients:** one e-mail per row, or one e-mail per recipient with all their rows; To/CC/BCC (columns such as `[[ APPROVER_EMAIL ]]` or fixed addresses); optional grouping column; optional "send each record only once" column.
-   3. **Message:** SMTP configuration, subject and body. *Generate from columns* writes a starting template from the query's columns; *Preview e-mails* shows exactly what would be sent; *Send me a test* sends the first e-mail to you only.
+   3. **Message:** SMTP configuration, subject and body. *Generate with AI* asks Google Gemini to write the subject and message from your instructions and the query results (see [AI message generation](#ai-message-generation)); *Preview e-mails* shows exactly what would be sent; *Send me a test* sends the first e-mail to you only.
    4. **Schedule:** frequency, optional active hours and weekdays-only, timezone, and the *Active* switch. The next five run times are shown.
 3. Every minute the scheduler queues the notifications that are due. A queue worker runs the query, builds the e-mails and sends them in the background.
 4. The notification's page lists each **run** (status, rows, e-mails, sent, failed, error) and each **e-mail** (status, error, body). Failed e-mails can be resent one by one.
@@ -78,7 +78,7 @@ On top of the placeholders and conditions used in CSV batches:
 | `[[ _row_count ]]`, `[[ _group_count ]]` | Rows in scope (e-mail or group); groups in the e-mail. |
 | `[[ _row_number ]]`, `[[ _group_number ]]`, `[[ _run_date ]]` | Position inside a block (from 1); date and time of the run. |
 
-Values from the database are HTML-escaped in the body. *Generate from columns* is the quickest start: it builds the layout below from your columns, using the preview rows to tell header columns (one value per group) from line columns.
+Values from the database are HTML-escaped in the body. *Generate with AI* is the quickest start: describe the e-mail and it writes a template like the one below in this syntax.
 
 ### Example: purchase orders with lines, one e-mail per approver
 
@@ -123,6 +123,20 @@ Body (as the editor shows it):
 
 or, shorter, with `[[ TABLE LINE_NO, ITEM, QUANTITY, UNIT_PRICE ]]` in place of the table.
 
+## AI message generation
+
+*Generate with AI* (next to the Message field) opens a box for instructions, such as "one block per purchase order with vendor and total, then a table of its lines, formal tone, in Azerbaijani". The app runs the query preview, then sends Google Gemini:
+
+- your instructions;
+- the mode (per row / per recipient), the group-by column, and the column names;
+- which columns hold the addresses, so they are left out of the message;
+- up to `NOTIFICATIONS_AI_SAMPLE_ROWS` rows (default 20) of query results, values cut to 200 characters, unless *Send sample rows to Gemini* is turned off;
+- the current subject and message, only when *Revise the current message* is on.
+
+Gemini returns a **template** with `[[ ... ]]` placeholders, not finished e-mails: each recipient's data is still filled in by this app when the notification runs, and nothing is sent to Gemini at run time. The result replaces the subject and message. Scripts and event handlers are removed. A warning lists placeholders that are not query columns, so check the result with *Preview e-mails* before activating.
+
+Setup: create a key at https://aistudio.google.com/apikey and set `GEMINI_API_KEY` (and optionally `GEMINI_MODEL`) in `.env`. Each user can generate 10 times a minute.
+
 ## Statuses
 
 A **run** is *Running* while it queries and builds e-mails, *Sending* while e-mails are in the queue, then *Completed*, *Completed with errors* (some e-mails failed), *Failed* (nothing sent: connection or query error, too many rows, or every e-mail failed) or *Nothing to send*.
@@ -165,9 +179,12 @@ Check with `php -m | grep oci8`.
 | Variable | Default | Meaning |
 |---|---|---|
 | `EXTERNAL_DB_ALLOWED_HOSTS` | *(any)* | Comma-separated hosts connections may point to. Set it in production so users cannot make the server connect to arbitrary internal machines. Applies to host names in connect strings too (TNS aliases come from the server's own `tnsnames.ora`). |
-| `EXTERNAL_DB_QUERY_TIMEOUT` | 60 | Seconds allowed to connect and to run a query. |
+| `EXTERNAL_DB_QUERY_TIMEOUT` | 60 | Seconds allowed to connect and to run a query. The query limit needs Oracle Instant Client 18 or newer; with an older client only the connect limit applies. |
 | `NOTIFICATIONS_MAX_ROWS` | 5000 | A run fails above this many rows. |
 | `NOTIFICATIONS_PREVIEW_ROWS` | 200 | Rows used by the e-mail preview and the test e-mail. |
+| `NOTIFICATIONS_AI_SAMPLE_ROWS` | 20 | Rows of query results sent to Gemini as examples by *Generate with AI* (0 = column names only). |
+| `GEMINI_API_KEY` | *(empty)* | Google Gemini API key for *Generate with AI*. Without it the button shows a setup message. |
+| `GEMINI_MODEL` | gemini-2.5-flash | Gemini model used. |
 | `NOTIFICATIONS_RETENTION_DAYS` | 30 | Days runs and their e-mails are kept. |
 | `NOTIFICATIONS_PAUSE_AFTER_FAILURES` | 10 | Failed runs in a row before a notification is paused (0 = never). |
 
@@ -177,6 +194,7 @@ Check with `php -m | grep oci8`.
 - Passwords are encrypted at rest and hidden from serialization and queue payloads.
 - Queries are restricted to a single `SELECT` and run read-only; database values are HTML-escaped in e-mail bodies, and values that look like placeholders are not evaluated.
 - Previews render e-mail bodies in a sandboxed iframe.
+- *Generate with AI* sends column names and up to `NOTIFICATIONS_AI_SAMPLE_ROWS` sample rows to Google. Set it to 0, or leave `GEMINI_API_KEY` empty, if query data must not leave your network.
 
 ## Adding a database type
 

@@ -81,6 +81,10 @@ return [
         // Rows fetched for the data preview and the e-mail preview in the form.
         'preview_rows' => (int) env('NOTIFICATIONS_PREVIEW_ROWS', 200),
 
+        // Rows of query results sent to the AI (Gemini) as examples when it writes a
+        // message. 0 sends column names only.
+        'ai_sample_rows' => (int) env('NOTIFICATIONS_AI_SAMPLE_ROWS', 20),
+
         // Runs, and the e-mails they produced, are deleted after this many days.
         'retention_days' => (int) env('NOTIFICATIONS_RETENTION_DAYS', 30),
 
