@@ -6,7 +6,7 @@ use App\Models\Email;
 use App\Models\User;
 
 /**
- * Generated e-mails belong to the owner of their batch.
+ * Generated e-mails belong to the owner of their batch or scheduled notification.
  */
 class EmailPolicy
 {
@@ -51,8 +51,10 @@ class EmailPolicy
 
     private function owns(User $user, Email $email): bool
     {
-        $batchOwnerId = $email->email_batch?->user_id;
+        $ownerId = $email->email_batch_id
+            ? $email->email_batch?->user_id
+            : $email->scheduledNotificationRun?->scheduledNotification?->user_id;
 
-        return $batchOwnerId !== null && $batchOwnerId === $user->id;
+        return $ownerId !== null && $ownerId === $user->id;
     }
 }

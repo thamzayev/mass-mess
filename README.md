@@ -13,6 +13,7 @@ A web application built with Laravel and Filament for sending personalized mass 
 - **Custom SMTP Configuration**: Configure your own SMTP settings for sending emails
 - **Multiple Sender Addresses**: Send emails from different addresses
 - **Batch Processing**: Create batches to manage and track your email campaigns
+- **Scheduled Notifications**: Query an external database (Oracle for now) on a schedule and e-mail the results: one e-mail per row, one digest per recipient, or grouped details such as purchase orders with their lines. See [docs/SCHEDULED_NOTIFICATIONS.md](docs/SCHEDULED_NOTIFICATIONS.md)
 
 ## Requirements
 
@@ -21,6 +22,7 @@ A web application built with Laravel and Filament for sending personalized mass 
 - Composer 2
 - MySQL 8+, MariaDB 10.6+, PostgreSQL 13+ or SQLite
 - Node.js & NPM (only to build the welcome page assets)
+- For scheduled notifications from Oracle: the PHP `oci8` extension and Oracle Instant Client (see [docs/SCHEDULED_NOTIFICATIONS.md](docs/SCHEDULED_NOTIFICATIONS.md#oracle-the-oci8-extension))
 
 ## Installation
 
@@ -56,6 +58,9 @@ php artisan serve
 
 # Start the background worker. It generates and sends the emails.
 php artisan queue:work
+
+# Start the scheduler. It starts scheduled notifications when they are due.
+php artisan schedule:work
 ```
 
 Only users whose e-mail domain is listed in `PANEL_ALLOWED_EMAIL_DOMAINS`, and administrators, can sign in.
@@ -165,6 +170,10 @@ UPLOAD_ATTACHMENT_MAX_KB=10240
 # Hosts PDF templates may load images/fonts from (strongly recommended in production)
 PDF_ALLOWED_REMOTE_HOSTS=example.com,cdn.example.com
 PDF_VERIFY_SSL=true
+
+# Scheduled notifications (see docs/SCHEDULED_NOTIFICATIONS.md)
+EXTERNAL_DB_ALLOWED_HOSTS=erp-db.example.com
+NOTIFICATIONS_MAX_ROWS=5000
 ```
 
 All application-specific settings are in `config/massmess.php`.
@@ -193,6 +202,7 @@ Users can configure their own SMTP settings through the application interface, i
 - SMTP passwords are encrypted in the database and never sent back to the browser.
 - Attachments can only be downloaded by the owner of the e-mail, after signing in.
 - Tracking links are signed, so they cannot be used as an open redirect or to forge events, and they are rate-limited.
+- External database passwords are encrypted like SMTP passwords. Scheduled notification queries are limited to a single SELECT, run in a read-only transaction, and can be restricted to known hosts with `EXTERNAL_DB_ALLOWED_HOSTS`.
 
 See [docs/SECURITY.md](docs/SECURITY.md) for the full security review and open recommendations, and [docs/UPGRADE.md](docs/UPGRADE.md) for the Laravel 13 / Filament 5 upgrade notes.
 

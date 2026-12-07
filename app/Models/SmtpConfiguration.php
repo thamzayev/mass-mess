@@ -46,4 +46,9 @@ class SmtpConfiguration extends Model
     {
         return $this->hasMany(EmailBatch::class);
     }
+
+    public function scheduledNotifications(): HasMany
+    {
+        return $this->hasMany(ScheduledNotification::class);
+    }
 }

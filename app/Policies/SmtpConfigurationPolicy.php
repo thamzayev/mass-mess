@@ -32,7 +32,8 @@ class SmtpConfigurationPolicy
 
     public function delete(User $user, SmtpConfiguration $config): bool
     {
-        return $config->user_id === $user->id;
+        // Scheduled notifications that send with it must be changed or deleted first.
+        return $config->user_id === $user->id && ! $config->scheduledNotifications()->exists();
     }
 
     public function deleteAny(User $user): bool

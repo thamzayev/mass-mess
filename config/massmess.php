@@ -1,5 +1,7 @@
 <?php
 
+use App\Services\ExternalDatabase\Drivers\OracleDriver;
+
 /*
 |--------------------------------------------------------------------------
 | Mass Mess application settings
@@ -46,6 +48,44 @@ return [
         // Set to false to allow remote resources with invalid TLS
         // certificates (development only).
         'verify_ssl' => (bool) env('PDF_VERIFY_SSL', true),
+    ],
+
+    /*
+     | External databases that scheduled notifications read from.
+     | See docs/SCHEDULED_NOTIFICATIONS.md.
+     */
+    'external_databases' => [
+        // Driver key => class implementing App\Services\ExternalDatabase\ExternalDatabaseDriver.
+        'drivers' => [
+            'oracle' => OracleDriver::class,
+        ],
+
+        /*
+         | Hosts that external database connections may point to, comma-separated.
+         | When empty, any host is allowed. Set this in production so users
+         | cannot make the server connect to arbitrary internal machines.
+         */
+        'allowed_hosts' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('EXTERNAL_DB_ALLOWED_HOSTS', ''))
+        ))),
+
+        // Seconds a connection attempt or a query may take.
+        'query_timeout' => (int) env('EXTERNAL_DB_QUERY_TIMEOUT', 60),
+    ],
+
+    'scheduled_notifications' => [
+        // A run fails (and sends nothing) when its query returns more rows than this.
+        'max_rows' => (int) env('NOTIFICATIONS_MAX_ROWS', 5000),
+
+        // Rows fetched for the data preview and the e-mail preview in the form.
+        'preview_rows' => (int) env('NOTIFICATIONS_PREVIEW_ROWS', 200),
+
+        // Runs, and the e-mails they produced, are deleted after this many days.
+        'retention_days' => (int) env('NOTIFICATIONS_RETENTION_DAYS', 30),
+
+        // A notification is paused after this many failed runs in a row (0 = never).
+        'pause_after_failures' => (int) env('NOTIFICATIONS_PAUSE_AFTER_FAILURES', 10),
     ],
 
 ];

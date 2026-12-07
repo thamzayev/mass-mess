@@ -31,6 +31,12 @@ services:
     command: >
       sh -c "./.docker/wait-for-it.sh db 3306 && php artisan queue:work --tries=3"
 
+  # Starts scheduled notifications when they are due (and prunes old runs).
+  scheduler:
+    <<: *app
+    command: >
+      sh -c "./.docker/wait-for-it.sh db 3306 && php artisan schedule:work"
+
   nginx:
     image: nginx:1.29-alpine
     ports:
