@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Jobs\RunScheduledNotificationJob;
 use App\Models\ScheduledNotification;
+use App\Services\Notifications\NotificationHealth;
 use App\Services\Notifications\ScheduleBuilder;
 use Illuminate\Console\Attributes\Description;
 use Illuminate\Console\Attributes\Signature;
@@ -20,6 +21,9 @@ class DispatchDueNotificationsCommand extends Command
 {
     public function handle(ScheduleBuilder $schedules): int
     {
+        // Lets the panel and notifications:diagnose tell whether the scheduler is running.
+        NotificationHealth::recordSchedulerHeartbeat();
+
         $due = ScheduledNotification::query()
             ->where('is_active', true)
             ->whereNotNull('next_run_at')

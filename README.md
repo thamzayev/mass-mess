@@ -26,6 +26,8 @@ A web application built with Laravel and Filament for sending personalized mass 
 
 ## Installation
 
+For a production server (Nginx, Supervisor, cron, HTTPS, Oracle client, backups), follow [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). The steps below are for a local setup.
+
 ```bash
 # Clone the repository
 git clone https://github.com/thamzayev/mass-mess.git

@@ -39,7 +39,10 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),
+            // Seconds after which a job that is still reserved is handed to another
+            // worker. It must be longer than the longest job timeout
+            // (SendGeneratedEmailsJob: 3600 s), or long jobs run twice and send twice.
+            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 3660),
             'after_commit' => false,
         ],
 

@@ -4,9 +4,8 @@ use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\TrackingController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return view('welcome');
-});
+// The app is the admin panel; the stock welcome page needed a Vite build.
+Route::redirect('/', '/admin');
 
 // Public endpoints hit by e-mail clients. The URLs are signed when the e-mail
 // is generated (see EmailTemplateService); the controller checks the signature.
